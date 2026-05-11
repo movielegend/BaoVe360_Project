@@ -1,0 +1,398 @@
+-- ============================================
+-- BAO VE 360 - SQL SERVER SCHEMA
+-- SSMS 20 Compatible
+-- ============================================
+
+CREATE DATABASE BaoVe360;
+GO
+
+USE BaoVe360;
+GO
+
+-- ============================================
+-- 1. BANG NHAN VIEN (Users)
+-- ============================================
+CREATE TABLE Users (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    userCode NVARCHAR(20) UNIQUE NOT NULL,
+    fullName NVARCHAR(100) NOT NULL,
+    phone NVARCHAR(15) UNIQUE NOT NULL,
+    passwordHash NVARCHAR(255) NOT NULL,
+    idCard NVARCHAR(20) UNIQUE NOT NULL,
+    idCardFrontImage NVARCHAR(500) NULL,
+    idCardBackImage NVARCHAR(500) NULL,
+    avatar NVARCHAR(500) NULL,
+    role NVARCHAR(20) NOT NULL DEFAULT 'employee',
+    title NVARCHAR(50) NULL,
+    team NVARCHAR(100) NULL,
+    joinDate DATE NULL,
+    allowanceCoefficient DECIMAL(3,2) DEFAULT 1.00,
+    status NVARCHAR(20) DEFAULT 'pending',
+    isActive BIT DEFAULT 1,
+    createdAt DATETIME2 DEFAULT GETDATE(),
+    updatedAt DATETIME2 DEFAULT GETDATE()
+);
+GO
+
+-- ============================================
+-- 2. BANG MUC TIEU (Targets / Customers)
+-- ============================================
+CREATE TABLE Targets (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    targetCode NVARCHAR(20) UNIQUE NOT NULL,
+    name NVARCHAR(200) NOT NULL,
+    address NVARCHAR(500) NULL,
+    latitude DECIMAL(10, 7) NOT NULL,
+    longitude DECIMAL(10, 7) NOT NULL,
+    radiusMeters INT DEFAULT 50,
+    ratePerHour DECIMAL(12, 2) NOT NULL,
+    nightRateMultiplier DECIMAL(3,2) DEFAULT 1.30,
+    otRateMultiplier DECIMAL(3,2) DEFAULT 1.50,
+    latePenaltyRule NVARCHAR(50) DEFAULT 'per_minute',
+    earlyLeavePenaltyRule NVARCHAR(50) DEFAULT 'per_minute',
+    status NVARCHAR(20) DEFAULT 'active',
+    createdAt DATETIME2 DEFAULT GETDATE()
+);
+GO
+
+-- ============================================
+-- 3. BANG CA LAM VIEC (Shifts)
+-- ============================================
+CREATE TABLE Shifts (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    shiftCode NVARCHAR(20) UNIQUE NOT NULL,
+    name NVARCHAR(50) NOT NULL,
+    startTime TIME NOT NULL,
+    endTime TIME NOT NULL,
+    isNightShift BIT DEFAULT 0,
+    isOvertime BIT DEFAULT 0,
+    targetId INT NULL,
+    userId INT NULL,
+    shiftDate DATE NOT NULL,
+    status NVARCHAR(20) DEFAULT 'scheduled',
+    createdAt DATETIME2 DEFAULT GETDATE(),
+    FOREIGN KEY (targetId) REFERENCES Targets(id),
+    FOREIGN KEY (userId) REFERENCES Users(id)
+);
+GO
+
+-- ============================================
+-- 4. BANG CHAM CONG (CheckIns)
+-- ============================================
+CREATE TABLE CheckIns (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    userId INT NOT NULL,
+    targetId INT NOT NULL,
+    shiftId INT NULL,
+    checkType NVARCHAR(10) NOT NULL,
+    checkTime DATETIME2 DEFAULT GETDATE(),
+    latitude DECIMAL(10, 7) NOT NULL,
+    longitude DECIMAL(10, 7) NOT NULL,
+    distanceMeters INT NULL,
+    photoUri NVARCHAR(500) NULL,
+    faceVerified BIT DEFAULT 0,
+    isInsideGeofence BIT NOT NULL,
+    isOfflineSync BIT DEFAULT 0,
+    syncedAt DATETIME2 NULL,
+    createdAt DATETIME2 DEFAULT GETDATE(),
+    FOREIGN KEY (userId) REFERENCES Users(id),
+    FOREIGN KEY (targetId) REFERENCES Targets(id),
+    FOREIGN KEY (shiftId) REFERENCES Shifts(id)
+);
+GO
+
+-- ============================================
+-- 5. BANG YEU CAU CONG VIEC (Requests)
+-- ============================================
+CREATE TABLE Requests (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    userId INT NOT NULL,
+    requestType NVARCHAR(20) NOT NULL,
+    title NVARCHAR(200) NULL,
+    description NVARCHAR(1000) NULL,
+    requestDate DATE NULL,
+    status NVARCHAR(20) DEFAULT 'pending',
+    approvedBy INT NULL,
+    approvedAt DATETIME2 NULL,
+    rejectionReason NVARCHAR(500) NULL,
+    createdAt DATETIME2 DEFAULT GETDATE(),
+    FOREIGN KEY (userId) REFERENCES Users(id),
+    FOREIGN KEY (approvedBy) REFERENCES Users(id)
+);
+GO
+
+-- ============================================
+-- 6. BANG CONG CU HO TRO (Equipment)
+-- ============================================
+CREATE TABLE EquipmentCategories (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    categoryCode NVARCHAR(20) UNIQUE NOT NULL,
+    name NVARCHAR(100) NOT NULL,
+    description NVARCHAR(500) NULL,
+    imageUrl NVARCHAR(500) NULL,
+    createdAt DATETIME2 DEFAULT GETDATE()
+);
+GO
+
+CREATE TABLE Equipment (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    equipmentCode NVARCHAR(20) UNIQUE NOT NULL,
+    categoryId INT NULL,
+    name NVARCHAR(100) NOT NULL,
+    description NVARCHAR(500) NULL,
+    imageUrl NVARCHAR(500) NULL,
+    status NVARCHAR(20) DEFAULT 'available',
+    conditionNote NVARCHAR(500) NULL,
+    createdAt DATETIME2 DEFAULT GETDATE(),
+    FOREIGN KEY (categoryId) REFERENCES EquipmentCategories(id)
+);
+GO
+
+CREATE TABLE EquipmentAssignments (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    equipmentId INT NOT NULL,
+    userId INT NOT NULL,
+    assignedAt DATETIME2 DEFAULT GETDATE(),
+    returnedAt DATETIME2 NULL,
+    conditionOnReturn NVARCHAR(500) NULL,
+    status NVARCHAR(20) DEFAULT 'active',
+    FOREIGN KEY (equipmentId) REFERENCES Equipment(id),
+    FOREIGN KEY (userId) REFERENCES Users(id)
+);
+GO
+
+-- ============================================
+-- 7. BANG BAO CAO TAI SAN (Equipment Reports)
+-- ============================================
+CREATE TABLE EquipmentReports (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    equipmentId INT NOT NULL,
+    userId INT NOT NULL,
+    reportType NVARCHAR(20) NOT NULL,
+    description NVARCHAR(1000) NULL,
+    photoUri NVARCHAR(500) NULL,
+    status NVARCHAR(20) DEFAULT 'pending',
+    handledBy INT NULL,
+    handledAt DATETIME2 NULL,
+    createdAt DATETIME2 DEFAULT GETDATE(),
+    FOREIGN KEY (equipmentId) REFERENCES Equipment(id),
+    FOREIGN KEY (userId) REFERENCES Users(id),
+    FOREIGN KEY (handledBy) REFERENCES Users(id)
+);
+GO
+
+-- ============================================
+-- 8. BANG BANG LUONG (Payroll)
+-- ============================================
+CREATE TABLE Payroll (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    userId INT NOT NULL,
+    monthYear NVARCHAR(7) NOT NULL,
+    totalHours DECIMAL(8,2) DEFAULT 0,
+    normalHours DECIMAL(8,2) DEFAULT 0,
+    otHours DECIMAL(8,2) DEFAULT 0,
+    nightHours DECIMAL(8,2) DEFAULT 0,
+    lateMinutes INT DEFAULT 0,
+    earlyMinutes INT DEFAULT 0,
+    baseSalary DECIMAL(15,2) DEFAULT 0,
+    otSalary DECIMAL(15,2) DEFAULT 0,
+    nightSalary DECIMAL(15,2) DEFAULT 0,
+    allowance DECIMAL(15,2) DEFAULT 0,
+    penalty DECIMAL(15,2) DEFAULT 0,
+    totalSalary DECIMAL(15,2) DEFAULT 0,
+    status NVARCHAR(20) DEFAULT 'draft',
+    createdAt DATETIME2 DEFAULT GETDATE(),
+    FOREIGN KEY (userId) REFERENCES Users(id)
+);
+GO
+
+-- ============================================
+-- 9. BANG THONG BAO (Notifications)
+-- ============================================
+CREATE TABLE Notifications (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    userId INT NULL,
+    title NVARCHAR(200) NOT NULL,
+    message NVARCHAR(1000) NULL,
+    type NVARCHAR(50) NULL,
+    isRead BIT DEFAULT 0,
+    relatedId INT NULL,
+    relatedType NVARCHAR(50) NULL,
+    createdAt DATETIME2 DEFAULT GETDATE()
+);
+GO
+
+-- ============================================
+-- 10. BANG VI TRI REALTIME (LocationTracking)
+-- ============================================
+CREATE TABLE LocationTracking (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    userId INT NOT NULL,
+    latitude DECIMAL(10, 7) NOT NULL,
+    longitude DECIMAL(10, 7) NOT NULL,
+    accuracy DECIMAL(8,2) NULL,
+    isOnline BIT DEFAULT 1,
+    recordedAt DATETIME2 DEFAULT GETDATE(),
+    FOREIGN KEY (userId) REFERENCES Users(id)
+);
+GO
+
+-- ============================================
+-- 11. BANG DANG KY TAI KHOAN (Pending Registrations)
+-- ============================================
+CREATE TABLE PendingRegistrations (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    fullName NVARCHAR(100) NOT NULL,
+    phone NVARCHAR(15) NOT NULL,
+    idCard NVARCHAR(20) NOT NULL,
+    idCardFrontImage NVARCHAR(500) NULL,
+    idCardBackImage NVARCHAR(500) NULL,
+    passwordHash NVARCHAR(255) NOT NULL,
+    status NVARCHAR(20) DEFAULT 'pending',
+    reviewedBy INT NULL,
+    reviewedAt DATETIME2 NULL,
+    rejectionReason NVARCHAR(500) NULL,
+    createdAt DATETIME2 DEFAULT GETDATE()
+);
+GO
+
+-- ============================================
+-- INDEXES
+-- ============================================
+CREATE INDEX IX_CheckIns_UserId ON CheckIns(userId);
+CREATE INDEX IX_CheckIns_TargetId ON CheckIns(targetId);
+CREATE INDEX IX_CheckIns_CheckTime ON CheckIns(checkTime);
+CREATE INDEX IX_Shifts_UserId ON Shifts(userId);
+CREATE INDEX IX_Shifts_ShiftDate ON Shifts(shiftDate);
+CREATE INDEX IX_Requests_UserId ON Requests(userId);
+CREATE INDEX IX_Requests_Status ON Requests(status);
+CREATE INDEX IX_EquipmentReports_Status ON EquipmentReports(status);
+CREATE INDEX IX_Payroll_UserId ON Payroll(userId);
+CREATE INDEX IX_Payroll_MonthYear ON Payroll(monthYear);
+CREATE INDEX IX_Notifications_UserId ON Notifications(userId);
+CREATE INDEX IX_Notifications_IsRead ON Notifications(isRead);
+CREATE INDEX IX_LocationTracking_UserId ON LocationTracking(userId);
+CREATE INDEX IX_LocationTracking_RecordedAt ON LocationTracking(recordedAt);
+GO
+
+-- ============================================
+-- INSERT DU LIEU MAU
+-- ============================================
+
+-- Admin account
+INSERT INTO Users (userCode, fullName, phone, passwordHash, idCard, role, title, team, joinDate, status, isActive)
+VALUES ('ADMIN001', N'Quản Trị Viên', '0909888888', '$2a$10$N9qo8uLOickgx2ZMRZoMy.Mqr5J5O4hQ4WzK1FqyL7WZ8T1YvG1K2', '079202009999', 'admin', N'Giám đốc', N'Ban Quản Trị', '2020-01-01', 'approved', 1);
+
+-- Employee 1 - Can check in (within target area)
+INSERT INTO Users (userCode, fullName, phone, passwordHash, idCard, role, title, team, joinDate, status, isActive)
+VALUES ('NV001', N'Nguyễn Văn An', '0909123456', '$2a$10$N9qo8uLOickgx2ZMRZoMy.Mqr5J5O4hQ4WzK1FqyL7WZ8T1YvG1K2', '079202001234', 'employee', N'Nhân viên bảo vệ', N'Đội 1 - Khu vực Quận 1', '2023-03-15', 'approved', 1);
+
+-- Employee 2 - Cannot check in (outside target area)
+INSERT INTO Users (userCode, fullName, phone, passwordHash, idCard, role, title, team, joinDate, status, isActive)
+VALUES ('NV002', N'Trần Văn Bình', '0909234567', '$2a$10$N9qo8uLOickgx2ZMRZoMy.Mqr5J5O4hQ4WzK1FqyL7WZ8T1YvG1K2', '079202005678', 'employee', N'Nhân viên bảo vệ', N'Đội 1 - Khu vực Quận 1', '2023-06-20', 'approved', 1);
+
+-- Employee 3 - Team lead
+INSERT INTO Users (userCode, fullName, phone, passwordHash, idCard, role, title, team, joinDate, allowanceCoefficient, status, isActive)
+VALUES ('NV003', N'Lê Thị Cẩm', '0909345678', '$2a$10$N9qo8uLOickgx2ZMRZoMy.Mqr5J5O4hQ4WzK1FqyL7WZ8T1YvG1K2', '079202003456', 'employee', N'Đội trưởng', N'Đội 1 - Khu vực Quận 1', '2022-01-10', 1.20, 'approved', 1);
+GO
+
+-- Targets with 2 coordinates
+INSERT INTO Targets (targetCode, name, address, latitude, longitude, radiusMeters, ratePerHour, status)
+VALUES ('MT001', N'Ngân hàng TPBank Chi nhánh Lê Lợi', N'123 Lê Lợi, Quận 1, TP.HCM', 21.419417, 105.577167, 50, 25000.00, 'active');
+
+INSERT INTO Targets (targetCode, name, address, latitude, longitude, radiusMeters, ratePerHour, status)
+VALUES ('MT002', N'Kho bãi Quận 7', N'456 Nguyễn Văn Linh, Quận 7, TP.HCM', 21.322278, 105.599028, 50, 20000.00, 'active');
+GO
+
+-- Shifts
+INSERT INTO Shifts (shiftCode, name, startTime, endTime, isNightShift, targetId, userId, shiftDate, status)
+VALUES ('CA001', N'Ca đêm', '22:00', '06:00', 1, 1, 1, '2026-05-01', 'confirmed');
+
+INSERT INTO Shifts (shiftCode, name, startTime, endTime, isNightShift, targetId, userId, shiftDate, status)
+VALUES ('CA002', N'Ca ngày', '06:00', '14:00', 0, 1, 1, '2026-05-02', 'confirmed');
+
+INSERT INTO Shifts (shiftCode, name, startTime, endTime, isNightShift, targetId, userId, shiftDate, status)
+VALUES ('CA003', N'Ca chiều', '14:00', '22:00', 0, 2, 2, '2026-05-01', 'confirmed');
+GO
+
+-- Equipment Categories
+INSERT INTO EquipmentCategories (categoryCode, name, description, imageUrl)
+VALUES ('CAT001', N'Bộ đàm', N'Thiết bị liên lạc bộ đàm chuyên dụng', 'https://images.unsplash.com/photo-1587829741301-dc798b91add1?w=400');
+
+INSERT INTO EquipmentCategories (categoryCode, name, description, imageUrl)
+VALUES ('CAT002', N'Đèn pin', N'Đèn pin siêu sáng chống nước', 'https://images.unsplash.com/photo-1504829857797-ddff29c27927?w=400');
+
+INSERT INTO EquipmentCategories (categoryCode, name, description, imageUrl)
+VALUES ('CAT003', N'Áo phản quang', N'Áo phản quang bảo hộ lao động', 'https://images.unsplash.com/photo-1591195853828-11db59a44f6b?w=400');
+
+INSERT INTO EquipmentCategories (categoryCode, name, description, imageUrl)
+VALUES ('CAT004', N'Gậy tuần tra', N'Gậy cao su tuần tra chuyên dụng', 'https://images.unsplash.com/photo-1589254065878-42c9da997008?w=400');
+GO
+
+-- Equipment
+INSERT INTO Equipment (equipmentCode, categoryId, name, description, imageUrl, status)
+VALUES ('TB001', 1, N'Bộ đàm Motorola CP1660', N'Bộ đàm cầm tay 16 kênh', 'https://images.unsplash.com/photo-1587829741301-dc798b91add1?w=400', 'assigned');
+
+INSERT INTO Equipment (equipmentCode, categoryId, name, description, imageUrl, status)
+VALUES ('TB002', 2, N'Đèn pin Fenix PD36R', N'Đèn pin siêu sáng 1600 lumens', 'https://images.unsplash.com/photo-1504829857797-ddff29c27927?w=400', 'assigned');
+
+INSERT INTO Equipment (equipmentCode, categoryId, name, description, imageUrl, status)
+VALUES ('TB003', 3, N'Áo phản quang loại II', N'Áo phản quang tiêu chuẩn an toàn', 'https://images.unsplash.com/photo-1591195853828-11db59a44f6b?w=400', 'assigned');
+
+INSERT INTO Equipment (equipmentCode, categoryId, name, description, imageUrl, status)
+VALUES ('TB004', 4, N'Gậy tuần tra 60cm', N'Gậy cao su chuyên dụng', 'https://images.unsplash.com/photo-1589254065878-42c9da997008?w=400', 'available');
+
+INSERT INTO Equipment (equipmentCode, categoryId, name, description, imageUrl, status)
+VALUES ('TB005', 1, N'Bộ đàm Kenwood TK-3000', N'Bộ đàm cầm tay 6 kênh', 'https://images.unsplash.com/photo-1587829741301-dc798b91add1?w=400', 'available');
+GO
+
+-- Equipment Assignments
+INSERT INTO EquipmentAssignments (equipmentId, userId, assignedAt, status)
+VALUES (1, 1, '2026-01-10', 'active');
+
+INSERT INTO EquipmentAssignments (equipmentId, userId, assignedAt, status)
+VALUES (2, 1, '2026-01-10', 'active');
+
+INSERT INTO EquipmentAssignments (equipmentId, userId, assignedAt, status)
+VALUES (3, 2, '2026-02-01', 'active');
+GO
+
+-- Payroll sample
+INSERT INTO Payroll (userId, monthYear, totalHours, normalHours, otHours, nightHours, lateMinutes, earlyMinutes, baseSalary, otSalary, nightSalary, allowance, penalty, totalSalary, status)
+VALUES (1, '04/2026', 192.00, 160.00, 24.00, 8.00, 15, 0, 4000000.00, 900000.00, 260000.00, 200000.00, 0.00, 5280000.00, 'confirmed');
+
+INSERT INTO Payroll (userId, monthYear, totalHours, normalHours, otHours, nightHours, lateMinutes, earlyMinutes, baseSalary, otSalary, nightSalary, allowance, penalty, totalSalary, status)
+VALUES (2, '04/2026', 176.00, 160.00, 16.00, 0.00, 0, 10, 3200000.00, 480000.00, 0.00, 0.00, 50000.00, 3630000.00, 'confirmed');
+GO
+
+-- Notifications
+INSERT INTO Notifications (userId, title, message, type, isRead, createdAt)
+VALUES (NULL, N'Yêu cầu đăng ký tài khoản mới', N'Có 1 tài khoản mới chờ duyệt: Nguyễn Văn Dũng', 'registration', 0, GETDATE());
+
+INSERT INTO Notifications (userId, title, message, type, isRead, createdAt)
+VALUES (NULL, N'Báo cáo hư hỏng thiết bị', N'Bộ đàm Motorola CP1660 được báo hỏng bởi NV001', 'equipment_report', 0, GETDATE());
+
+INSERT INTO Notifications (userId, title, message, type, isRead, createdAt)
+VALUES (1, N'Ca trực ngày mai', N'Bạn có ca đêm tại Ngân hàng TPBank (22:00 - 06:00)', 'shift_reminder', 0, GETDATE());
+GO
+
+-- Location Tracking (sample positions)
+INSERT INTO LocationTracking (userId, latitude, longitude, accuracy, isOnline, recordedAt)
+VALUES (1, 21.419417, 105.577167, 5.0, 1, GETDATE());
+
+INSERT INTO LocationTracking (userId, latitude, longitude, accuracy, isOnline, recordedAt)
+VALUES (2, 21.350000, 105.620000, 8.0, 1, GETDATE());
+
+INSERT INTO LocationTracking (userId, latitude, longitude, accuracy, isOnline, recordedAt)
+VALUES (3, 21.419500, 105.577200, 4.0, 1, GETDATE());
+GO
+
+PRINT 'BaoVe360 Database Schema Created Successfully!';
+PRINT 'Sample Data Inserted!';
+PRINT '';
+PRINT '--- TAI KHOAN MAU ---';
+PRINT 'Admin: phone=0909888888, password=admin123';
+PRINT 'NV1 (cham cong duoc): phone=0909123456, password=123456';
+PRINT 'NV2 (khong cham cong duoc - ngoai vung): phone=0909234567, password=123456';
+PRINT 'NV3 (Doi truong): phone=0909345678, password=123456';
+GO

@@ -1,0 +1,10 @@
+{
+  "$schema": "https://rork.com/schema/rork.json",
+  "apps": [
+    {
+      "name": "Bảo Vệ 360",
+      "path": "expo",
+      "framework": "react-native"
+    }
+  ]
+}

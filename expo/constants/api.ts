@@ -1,0 +1,124 @@
+// Tự động chọn URL dựa trên môi trường
+let BASE_URL: string;
+
+// Kiểm tra xem có phải chạy trên web (laptop) không
+const isWeb = typeof window !== 'undefined' && window.location.hostname === 'localhost';
+
+if (isWeb) {
+  // Trên laptop (web) dùng localhost
+  BASE_URL = "http://localhost:3001/api";
+} else {
+  // Trên điện thoại dùng IP máy tính
+  BASE_URL = "http://192.168.111.122:3001/api";
+}
+
+export const API = {
+  BASE_URL,
+  AUTH: {
+    LOGIN: `${BASE_URL}/auth/login`,
+    REGISTER: `${BASE_URL}/auth/register`,
+    REGISTER_WITH_IMAGES: `${BASE_URL}/auth/register-with-images`,
+    FORGOT_PASSWORD: `${BASE_URL}/auth/forgot-password`,
+    CHANGE_PASSWORD: `${BASE_URL}/auth/change-password`,
+    PROFILE: `${BASE_URL}/auth/profile`,
+  },
+  CHECK_IN: {
+    CREATE: `${BASE_URL}/checkin`,
+    HISTORY: `${BASE_URL}/checkin/history`,
+    OFFLINE_SYNC: `${BASE_URL}/checkin/sync`,
+  },
+  TARGETS: {
+    LIST: `${BASE_URL}/targets`,
+    CREATE: `${BASE_URL}/targets`,
+  },
+  SCHEDULE: {
+    LIST: `${BASE_URL}/schedule`,
+    REQUESTS: `${BASE_URL}/schedule/requests`,
+  },
+  EQUIPMENT: {
+    LIST: `${BASE_URL}/equipment`,
+    REPORT: `${BASE_URL}/equipment/report`,
+  },
+  SALARY: {
+    OVERVIEW: `${BASE_URL}/salary/overview`,
+    DETAIL: `${BASE_URL}/salary/detail`,
+  },
+  NOTIFICATIONS: {
+    LIST: `${BASE_URL}/notifications`,
+    READ: (id: number) => `${BASE_URL}/notifications/${id}/read`,
+  },
+  LOCATION: {
+    UPDATE: `${BASE_URL}/location/update`,
+    EMPLOYEES: `${BASE_URL}/location/employees`,
+  },
+  ADMIN: {
+    DASHBOARD: `${BASE_URL}/admin/dashboard`,
+    USERS: `${BASE_URL}/users`,
+    APPROVE_USER: (id: number) => `${BASE_URL}/users/${id}/approve`,
+    PENDING_REGISTRATIONS: `${BASE_URL}/admin/pending-registrations`,
+    APPROVE_REGISTRATION: (id: number) => `${BASE_URL}/admin/pending-registrations/${id}/approve`,
+    REJECT_REGISTRATION: (id: number) => `${BASE_URL}/admin/pending-registrations/${id}/reject`,
+    PAYROLL: `${BASE_URL}/admin/payroll`,
+    GENERATE_PAYROLL: `${BASE_URL}/admin/payroll/generate`,
+    INVENTORY: `${BASE_URL}/admin/inventory`,
+  },
+};
+
+export const TARGETS = [
+  {
+    id: "MT001",
+    name: "Vị trí A",
+    address: "21°25'09.9\"N 105°34'37.8\"E",
+    lat: 21.419417,
+    lng: 105.577167,
+    radius: 50,
+    ratePerHour: 25000,
+  },
+  {
+    id: "MT002",
+    name: "Vị trí B",
+    address: "21°19'20.2\"N 105°35'56.5\"E",
+    lat: 21.322278,
+    lng: 105.599028,
+    radius: 50,
+    ratePerHour: 20000,
+  },
+];
+
+export const MOCK_DATA = {
+  USER: {
+    id: "NV001",
+    name: "Nguyễn Văn An",
+    phone: "0909123456",
+    idCard: "079202001234",
+    role: "Nhân viên bảo vệ",
+    team: "Đội 1 - Khu vực Quận 1",
+    joinDate: "2023-03-15",
+    avatar: null,
+  },
+  TARGET: TARGETS[0],
+  SHIFT: {
+    id: "CA001",
+    name: "Ca đêm",
+    start: "22:00",
+    end: "06:00",
+    date: "2026-05-01",
+    status: "pending" as const,
+  },
+  EQUIPMENT: [
+    { id: "TB001", name: "Bộ đàm Motorola", status: "active" as const, issuedDate: "2026-01-10" },
+    { id: "TB002", name: "Đèn pin siêu sáng", status: "active" as const, issuedDate: "2026-01-10" },
+    { id: "TB003", name: "Áo phản quang", status: "active" as const, issuedDate: "2026-02-01" },
+  ],
+  SALARY: {
+    month: "04/2026",
+    totalHours: 192,
+    normalHours: 160,
+    otHours: 24,
+    nightHours: 8,
+    lateMinutes: 15,
+    earlyMinutes: 0,
+    estimatedSalary: 5280000,
+    targetRate: 25000,
+  },
+};
