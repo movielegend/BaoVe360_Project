@@ -255,6 +255,62 @@ CREATE TABLE PendingRegistrations (
     createdAt DATETIME2 DEFAULT GETDATE()
 );
 GO
+	-- thêm cột facePhoto
+	ALTER TABLE PendingRegistrations
+	ADD facePhoto NVARCHAR(500) NULL;
+	GO
+
+	--kiểm tra cấu trúc bảng:
+	EXEC sp_help 'PendingRegistrations';
+
+USE BaoVe360;
+GO
+
+-- ============================================
+-- 12. BANG DU LIEU KHUON MAT (FaceData)
+-- ============================================
+CREATE TABLE FaceData (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    userId INT NOT NULL,
+    faceEmbedding VARBINARY(MAX) NULL, -- Vector khuôn mặt (sẽ dùng sau khi tích hợp AI)
+    photoUri NVARCHAR(500) NULL,       -- Ảnh khuôn mặt gốc khi đăng ký
+    createdAt DATETIME2 DEFAULT GETDATE(),
+    updatedAt DATETIME2 DEFAULT GETDATE(),
+    FOREIGN KEY (userId) REFERENCES Users(id)
+);
+GO
+
+-- Index cho FaceData
+CREATE INDEX IX_FaceData_UserId ON FaceData(userId);
+GO
+
+PRINT '✅ Table FaceData created successfully!';
+GO
+
+-- ============================================
+-- 13. BANG BAO CAO THIET BI (EquipmentReport)
+-- ============================================
+CREATE TABLE EquipmentReport (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    userId INT NOT NULL,
+    equipmentId NVARCHAR(50) NOT NULL,
+    equipmentName NVARCHAR(100) NOT NULL,
+    reportType NVARCHAR(20) NOT NULL, -- 'damage' or 'lost'
+    note NVARCHAR(500) NULL,
+    photoUri NVARCHAR(500) NULL,
+    status NVARCHAR(20) DEFAULT 'pending', -- pending, approved, rejected
+    reviewedBy INT NULL,
+    reviewedAt DATETIME2 NULL,
+    createdAt DATETIME2 DEFAULT GETDATE(),
+    FOREIGN KEY (userId) REFERENCES Users(id)
+);
+GO
+
+CREATE INDEX IX_EquipmentReport_UserId ON EquipmentReport(userId);
+GO
+
+PRINT '✅ Table EquipmentReport created successfully!';
+GO
 
 -- ============================================
 -- INDEXES
@@ -298,10 +354,10 @@ GO
 
 -- Targets with 2 coordinates
 INSERT INTO Targets (targetCode, name, address, latitude, longitude, radiusMeters, ratePerHour, status)
-VALUES ('MT001', N'Ngân hàng TPBank Chi nhánh Lê Lợi', N'123 Lê Lợi, Quận 1, TP.HCM', 21.419417, 105.577167, 50, 25000.00, 'active');
+VALUES ('MT001', N'Vị trí A', N'123 Lê Lợi, Quận 1, TP.HCM', 21.419417, 105.577167, 50, 25000.00, 'active');
 
 INSERT INTO Targets (targetCode, name, address, latitude, longitude, radiusMeters, ratePerHour, status)
-VALUES ('MT002', N'Kho bãi Quận 7', N'456 Nguyễn Văn Linh, Quận 7, TP.HCM', 21.322278, 105.599028, 50, 20000.00, 'active');
+VALUES ('MT002', N'Vị trí B', N'456 Nguyễn Văn Linh, Quận 7, TP.HCM', 21.322278, 105.599028, 50, 20000.00, 'active');
 GO
 
 -- Shifts
@@ -396,3 +452,7 @@ PRINT 'NV1 (cham cong duoc): phone=0909123456, password=123456';
 PRINT 'NV2 (khong cham cong duoc - ngoai vung): phone=0909234567, password=123456';
 PRINT 'NV3 (Doi truong): phone=0909345678, password=123456';
 GO
+
+
+select * from PendingRegistrations;
+select * from Users;

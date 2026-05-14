@@ -1,8 +1,7 @@
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
-import { useSharedData, type StoredUser } from "@/providers/SharedDataProvider";
 import { useRouter } from "expo-router";
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -13,6 +12,7 @@ import {
   Alert,
   Platform,
   Modal,
+  ActivityIndicator,
 } from "react-native";
 import {
   ChevronLeft,
@@ -30,20 +30,60 @@ import {
   X,
   Plus,
   ClipboardList,
-  MapPin,
+  User,
 } from "lucide-react-native";
+import { API } from "@/constants/api";
+
+interface UserFromAPI {
+  id: number;
+  userCode: string;
+  fullName: string;
+  phone: string;
+  idCard: string;
+  role: string;
+  title: string;
+  team: string;
+  joinDate: string;
+  avatar: string | null;
+  status: string;
+}
 
 export default function AdminUsersScreen() {
   const router = useRouter();
-  const { isAdmin, isLeader } = useAuth();
-  const { users, targets, upsertUser, deleteUser, dispatchEmployee } = useSharedData();
+  const { user, isAdmin, isLeader } = useAuth();
+  const [users, setUsers] = useState<UserFromAPI[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState<string>("");
-  const [editing, setEditing] = useState<StoredUser | null>(null);
+  const [editing, setEditing] = useState<UserFromAPI | null>(null);
   const [creating, setCreating] = useState<boolean>(false);
-  const [form, setForm] = useState<StoredUser>({} as StoredUser);
+  const [form, setForm] = useState<Partial<UserFromAPI>>({});
+  const [isSaving, setIsSaving] = useState(false);
+
+  const fetchUsers = async () => {
+    try {
+      const response = await fetch(API.ADMIN.USERS, {
+        headers: { "Authorization": `Bearer ${user?.token}` },
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setUsers(data);
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchUsers();
+  }, []);
 
   const employees = users.filter((u) => u.role !== "admin");
-  const filtered = employees.filter((e) => e.name.toLowerCase().includes(search.toLowerCase()) || e.phone.includes(search));
+  const filtered = employees.filter((e) => 
+    e.fullName.toLowerCase().includes(search.toLowerCase()) || 
+    e.phone.includes(search)
+  );
 
   if (!isAdmin && !isLeader) {
     return (
@@ -54,48 +94,81 @@ export default function AdminUsersScreen() {
     );
   }
 
-  const openEdit = (e: StoredUser) => {
+  const openEdit = (e: UserFromAPI) => {
     setForm({ ...e });
     setEditing(e);
     setCreating(true);
   };
 
-  const openCreate = () => {
-    const id = `u_${Date.now()}`;
-    setForm({
-      id,
-      userCode: `NV${String(employees.length + 1).padStart(3, "0")}`,
-      name: "", phone: "", password: "123456", idCard: "",
-      role: "employee", title: "Nhân viên bảo vệ",
-      team: "Đội 1", joinDate: new Date().toISOString().slice(0, 10),
-      avatar: null,
-      allowanceCoefficient: 1.0, baseSalary: 5000000, bonus: 0,
-      status: "approved",
-    });
-    setEditing(null);
-    setCreating(true);
-  };
-
-  const handleSave = () => {
-    if (!form.name || !form.phone) {
+  const handleSave = async () => {
+    if (!form.fullName || !form.phone) {
       Alert.alert("Lỗi", "Vui lòng nhập tên và SĐT");
       return;
     }
-    upsertUser(form);
-    if (form.assignedTargetId && (!editing || editing.assignedTargetId !== form.assignedTargetId)) {
-      dispatchEmployee(form.id, form.assignedTargetId);
+    if (!editing) return;
+    
+    setIsSaving(true);
+    try {
+      const response = await fetch(API.ADMIN.UPDATE_USER(editing.id), {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${user?.token}`,
+        },
+        body: JSON.stringify(form),
+      });
+      
+      if (response.ok) {
+        Alert.alert("Thành công", "Cập nhật thông tin nhân viên thành công");
+        setCreating(false);
+        setEditing(null);
+        fetchUsers(); // Refresh danh sách
+      } else {
+        const data = await response.json();
+        throw new Error(data.error || "Cập nhật thất bại");
+      }
+    } catch (e: any) {
+      Alert.alert("Lỗi", e.message || "Cập nhật thất bại, vui lòng thử lại");
+    } finally {
+      setIsSaving(false);
     }
-    setCreating(false);
-    setEditing(null);
   };
 
-  const handleDelete = (e: StoredUser) => {
+  const handleDelete = (e: UserFromAPI) => {
     if (!isAdmin) return;
-    Alert.alert("Xóa nhân viên", `Xác nhận xóa ${e.name}?`, [
+    Alert.alert("Xóa nhân viên", `Xác nhận xóa ${e.fullName}?`, [
       { text: "Hủy", style: "cancel" },
-      { text: "Xóa", style: "destructive", onPress: () => deleteUser(e.id) },
+      { 
+        text: "Xóa", 
+        style: "destructive", 
+        onPress: async () => {
+          try {
+            const response = await fetch(`${API.ADMIN.USERS}/${e.id}`, {
+              method: "DELETE",
+              headers: { "Authorization": `Bearer ${user?.token}` },
+            });
+            if (response.ok) {
+              Alert.alert("Thành công", "Xóa tài khoản thành công");
+              fetchUsers();
+            } else {
+              throw new Error("Xóa thất bại");
+            }
+          } catch (err) {
+            Alert.alert("Lỗi", "Xóa tài khoản thất bại, vui lòng thử lại");
+          }
+        }
+      },
     ]);
   };
+
+  if (isLoading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color={Colors.secondary} />
+        <Text style={styles.loadingText}>Đang tải dữ liệu...</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -104,7 +177,6 @@ export default function AdminUsersScreen() {
         <Text style={styles.headerTitle}>Quản lý nhân sự</Text>
         <View style={{ flexDirection: "row", gap: 4 }}>
           <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}><Home size={22} color={Colors.text} /></TouchableOpacity>
-          {isAdmin && <TouchableOpacity onPress={openCreate} style={styles.iconBtn}><Plus size={24} color={Colors.secondary} /></TouchableOpacity>}
         </View>
       </View>
 
@@ -121,13 +193,12 @@ export default function AdminUsersScreen() {
           </View>
         )}
         {filtered.map((e) => {
-          const target = targets.find((t) => t.id === e.assignedTargetId);
           return (
             <View key={e.id} style={styles.card}>
               <View style={styles.cardHeader}>
-                <View style={styles.avatar}><Users size={20} color={Colors.secondary} /></View>
+                <View style={styles.avatar}><User size={20} color={Colors.secondary} /></View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.name}>{e.name}</Text>
+                  <Text style={styles.name}>{e.fullName}</Text>
                   <Text style={styles.code}>{e.userCode}</Text>
                 </View>
                 <View style={[styles.badge, e.role === "leader" ? styles.badgeLead : styles.badgeEmployee]}>
@@ -138,14 +209,12 @@ export default function AdminUsersScreen() {
               <View style={styles.infoGrid}>
                 <Info icon={<Phone size={14} color={Colors.textMuted} />} label="SĐT" value={e.phone} />
                 <Info icon={<CreditCard size={14} color={Colors.textMuted} />} label="CCCD" value={e.idCard || "—"} />
-                <Info icon={<Calendar size={14} color={Colors.textMuted} />} label="Vào làm" value={e.joinDate} />
-                <Info icon={<Award size={14} color={Colors.textMuted} />} label="Hệ số" value={e.allowanceCoefficient.toFixed(2)} />
-                <Info icon={<MapPin size={14} color={Colors.textMuted} />} label="Mục tiêu" value={target?.name ?? "—"} />
-                <Info icon={<Award size={14} color={Colors.textMuted} />} label="Thưởng" value={`${e.bonus.toLocaleString("vi-VN")}đ`} />
+                <Info icon={<Calendar size={14} color={Colors.textMuted} />} label="Vào làm" value={e.joinDate?.split('T')[0] || e.joinDate || "—"} />
+                <Info icon={<Award size={14} color={Colors.textMuted} />} label="Đội" value={e.team || "—"} />
               </View>
 
               <View style={styles.actions}>
-                <TouchableOpacity style={styles.actionBtn} onPress={() => router.push({ pathname: "/admin-timesheet", params: { id: e.id, name: e.name } } as never)}>
+                <TouchableOpacity style={styles.actionBtn} onPress={() => router.push({ pathname: "/admin-timesheet", params: { id: String(e.id), name: e.fullName } } as never)}>
                   <ClipboardList size={14} color={Colors.text} />
                   <Text style={styles.actionText}>Bảng chấm công</Text>
                 </TouchableOpacity>
@@ -170,42 +239,27 @@ export default function AdminUsersScreen() {
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{editing ? "Chỉnh sửa" : "Thêm"} nhân sự</Text>
-              <TouchableOpacity onPress={() => setCreating(false)}><X size={22} color={Colors.text} /></TouchableOpacity>
+              <TouchableOpacity onPress={() => { setCreating(false); setEditing(null); }}><X size={22} color={Colors.text} /></TouchableOpacity>
             </View>
             <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
-              <Field label="Họ và tên" value={form.name} onChange={(v) => setForm({ ...form, name: v })} />
-              <Field label="Số điện thoại" value={form.phone} onChange={(v) => setForm({ ...form, phone: v })} />
-              <Field label="Mật khẩu" value={form.password ?? ""} onChange={(v) => setForm({ ...form, password: v })} />
-              <Field label="CCCD" value={form.idCard} onChange={(v) => setForm({ ...form, idCard: v })} />
-              <Field label="Chức danh" value={form.title} onChange={(v) => setForm({ ...form, title: v })} />
-              <Field label="Đội" value={form.team} onChange={(v) => setForm({ ...form, team: v })} />
-              <View style={styles.row}>
-                <Field label="Lương cơ bản (đ)" value={String(form.baseSalary ?? 0)} onChange={(v) => setForm({ ...form, baseSalary: parseInt(v) || 0 })} keyboard="number-pad" small />
-                <Field label="Thưởng (đ)" value={String(form.bonus ?? 0)} onChange={(v) => setForm({ ...form, bonus: parseInt(v) || 0 })} keyboard="number-pad" small />
-              </View>
-              <Field label="Hệ số phụ cấp" value={String(form.allowanceCoefficient ?? 1)} onChange={(v) => setForm({ ...form, allowanceCoefficient: parseFloat(v) || 1 })} keyboard="decimal-pad" />
+              <Field label="Họ và tên" value={form.fullName || ""} onChange={(v) => setForm({ ...form, fullName: v })} />
+              <Field label="Số điện thoại" value={form.phone || ""} onChange={(v) => setForm({ ...form, phone: v })} keyboard="phone-pad" />
+              <Field label="CCCD" value={form.idCard || ""} onChange={(v) => setForm({ ...form, idCard: v })} keyboard="number-pad" />
+              <Field label="Chức danh" value={form.title || ""} onChange={(v) => setForm({ ...form, title: v })} />
+              <Field label="Đội" value={form.team || ""} onChange={(v) => setForm({ ...form, team: v })} />
+              <Field label="Ngày vào làm (YYYY-MM-DD)" value={form.joinDate?.split('T')[0] || form.joinDate || ""} onChange={(v) => setForm({ ...form, joinDate: v })} />
 
               <Text style={styles.fieldLabel}>Chức vụ</Text>
               <View style={styles.toggleRow}>
                 {(["employee", "leader"] as const).map((r) => (
-                  <TouchableOpacity key={r} style={[styles.toggleBtn, form.role === r && styles.toggleBtnActive]} onPress={() => setForm({ ...form, role: r, title: r === "leader" ? "Đội trưởng" : "Nhân viên bảo vệ", allowanceCoefficient: r === "leader" ? 1.2 : 1.0 })}>
+                  <TouchableOpacity key={r} style={[styles.toggleBtn, form.role === r && styles.toggleBtnActive]} onPress={() => setForm({ ...form, role: r, title: r === "leader" ? "Đội trưởng" : "Nhân viên bảo vệ" })}>
                     <Text style={[styles.toggleText, form.role === r && styles.toggleTextActive]}>{r === "leader" ? "Đội trưởng" : "Nhân viên"}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
 
-              <Text style={styles.fieldLabel}>Mục tiêu được phân (sẽ thông báo cho nhân viên)</Text>
-              <View style={styles.toggleRow}>
-                {targets.map((t) => (
-                  <TouchableOpacity key={t.id} style={[styles.toggleBtn, form.assignedTargetId === t.id && styles.toggleBtnActive]} onPress={() => setForm({ ...form, assignedTargetId: t.id })}>
-                    <Text style={[styles.toggleText, form.assignedTargetId === t.id && styles.toggleTextActive]}>{t.name}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
-                <Save size={16} color="#fff" />
-                <Text style={styles.saveText}>{editing ? "Lưu" : "Thêm mới"}</Text>
+              <TouchableOpacity style={styles.saveBtn} onPress={handleSave} disabled={isSaving}>
+                {isSaving ? <ActivityIndicator color="#fff" /> : <><Save size={16} color="#fff" /><Text style={styles.saveText}>Lưu</Text></>}
               </TouchableOpacity>
             </ScrollView>
           </View>
@@ -215,9 +269,9 @@ export default function AdminUsersScreen() {
   );
 }
 
-function Field({ label, value, onChange, keyboard, small }: { label: string; value: string; onChange: (v: string) => void; keyboard?: "default" | "number-pad" | "decimal-pad"; small?: boolean }) {
+function Field({ label, value, onChange, keyboard }: { label: string; value: string; onChange: (v: string) => void; keyboard?: "default" | "number-pad" | "phone-pad" }) {
   return (
-    <View style={[{ gap: 4 }, small && { flex: 1 }]}>
+    <View style={{ gap: 4 }}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput style={styles.input} value={value} onChangeText={onChange} keyboardType={keyboard ?? "default"} placeholderTextColor={Colors.textMuted} />
     </View>
@@ -236,6 +290,8 @@ function Info({ icon, label, value }: { icon: React.ReactNode; label: string; va
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.primary },
+  loadingContainer: { flex: 1, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
+  loadingText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
   unauthorized: { flex: 1, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
   unauthorizedText: { color: Colors.danger, marginTop: 12, fontSize: 16 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 12 },
@@ -266,7 +322,6 @@ const styles = StyleSheet.create({
   modalTitle: { fontSize: 16, fontWeight: "800" as const, color: Colors.text },
   fieldLabel: { fontSize: 12, color: Colors.textMuted, marginTop: 4 },
   input: { backgroundColor: Colors.surfaceLight, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: Colors.text, fontSize: 14, borderWidth: 1, borderColor: Colors.border },
-  row: { flexDirection: "row", gap: 8 },
   toggleRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
   toggleBtn: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
   toggleBtnActive: { borderColor: Colors.secondary, backgroundColor: "rgba(0,200,151,0.1)" },

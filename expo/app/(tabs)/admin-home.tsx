@@ -1,8 +1,8 @@
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
-import { useSharedData } from "@/providers/SharedDataProvider";
 import { useRouter } from "expo-router";
-import React, { useState } from "react";
+import { Calendar } from "lucide-react-native";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
   ScrollView,
   TouchableOpacity,
   Platform,
+  ActivityIndicator,
 } from "react-native";
 import {
   MapPin,
@@ -22,6 +23,21 @@ import {
   ClipboardList,
 } from "lucide-react-native";
 import GoogleMapView, { type MapMarker } from "@/components/GoogleMapView";
+import { API, TARGETS } from "@/constants/api";
+
+interface EmployeeFromAPI {
+  id: number;
+  userCode: string;
+  fullName: string;
+  phone: string;
+  idCard: string;
+  role: string;
+  title: string;
+  team: string;
+  joinDate: string;
+  avatar: string | null;
+  status: string;
+}
 
 interface EmployeeLocation {
   id: string;
@@ -35,28 +51,45 @@ interface EmployeeLocation {
 
 export default function AdminHomeScreen() {
   const { user, isAdmin, isLeader } = useAuth();
-  const { targets, users, notifications } = useSharedData();
   const router = useRouter();
+  const [users, setUsers] = useState<EmployeeFromAPI[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const employees: EmployeeLocation[] = users
-    .filter((u) => u.role !== "admin")
-    .map((u) => {
-      const t = targets.find((x) => x.id === u.assignedTargetId);
-      return {
-        id: u.id,
-        name: u.name,
-        title: u.title,
-        lat: t?.lat ?? 21.37,
-        lng: t?.lng ?? 105.59,
-        isOnline: !!t,
-        targetName: t?.name ?? "Chưa điều động",
-      };
-    });
+  const fetchUsers = async () => {
+    try {
+      const response = await fetch(API.ADMIN.USERS, {
+        headers: { "Authorization": `Bearer ${user?.token}` },
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setUsers(data.filter((u: EmployeeFromAPI) => u.role !== "admin"));
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
-  const adminUnread = notifications.filter((n) => n.toUserId === "admin" && !n.isRead).length;
+  useEffect(() => {
+    fetchUsers();
+  }, []);
 
-  const targetMarkers: MapMarker[] = targets.map((t) => ({
+  const employees: EmployeeLocation[] = users.map((u) => {
+    const t = TARGETS[0];
+    return {
+      id: String(u.id),
+      name: u.fullName,
+      title: u.title,
+      lat: t?.lat ?? 21.37,
+      lng: t?.lng ?? 105.59,
+      isOnline: true,
+      targetName: t?.name ?? "Chưa điều động",
+    };
+  });
+
+  const targetMarkers: MapMarker[] = TARGETS.map((t) => ({
     id: `t-${t.id}`,
     lat: t.lat,
     lng: t.lng,
@@ -93,6 +126,7 @@ export default function AdminHomeScreen() {
         { id: "pending", label: "Duyệt ĐK", icon: UserCheck, color: "#06B6D4", route: "/admin-pending-registrations" },
         { id: "inventory", label: "Kho CCHT", icon: Package, color: "#EC4899", route: "/admin-inventory" },
         { id: "notif", label: "Thông báo", icon: Bell, color: "#EF4444", route: "/admin-notifications" },
+        { id: "shifts", label: "Lịch làm", icon: Calendar, color: "#06B6D4", route: "/admin-shifts" },
       ]
     : [
         { id: "targets", label: "Mục tiêu", icon: Target, color: "#F59E0B", route: "/admin-targets" },
@@ -112,7 +146,6 @@ export default function AdminHomeScreen() {
         </View>
         <TouchableOpacity style={styles.bellBtn} onPress={() => router.push("/admin-notifications")}>
           <Bell size={20} color={Colors.text} />
-          {adminUnread > 0 && <View style={styles.bellDot} />}
         </TouchableOpacity>
       </View>
 
@@ -156,26 +189,33 @@ export default function AdminHomeScreen() {
         ))}
       </View>
 
-      <Text style={styles.sectionTitle}>Nhân viên đang trực ({employees.filter((e) => e.isOnline).length})</Text>
+      <Text style={styles.sectionTitle}>Nhân viên đang trực ({users.length})</Text>
       <View style={styles.list}>
-        {employees.length === 0 && (
-          <View style={{ padding: 20, alignItems: "center" }}>
-            <Text style={{ color: Colors.textMuted }}>Chưa có nhân viên. Duyệt đăng ký để bắt đầu.</Text>
+        {isLoading ? (
+          <View style={{ padding: 24, alignItems: "center" }}>
+            <ActivityIndicator size="small" color={Colors.secondary} />
+            <Text style={{ color: Colors.textMuted, marginTop: 8 }}>Đang tải dữ liệu...</Text>
           </View>
+        ) : users.length === 0 ? (
+          <View style={{ padding: 24, alignItems: "center" }}>
+            <Users size={36} color={Colors.textMuted} />
+            <Text style={{ color: Colors.textMuted, marginTop: 8 }}>Chưa có nhân viên.{"\n"}Hãy duyệt đăng ký để bắt đầu.</Text>
+          </View>
+        ) : (
+          employees.map((e) => (
+            <TouchableOpacity key={e.id} style={styles.empRow} onPress={() => setSelectedId(e.id)}>
+              <View style={[styles.statusDot, { backgroundColor: e.isOnline ? "#10B981" : "#6B7280" }]} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.empName}>{e.name}</Text>
+                <Text style={styles.empMeta}>{e.title}</Text>
+              </View>
+              <View style={[styles.targetTag, !e.isOnline && styles.targetTagDanger]}>
+                <MapPin size={12} color={!e.isOnline ? Colors.danger : Colors.secondary} />
+                <Text style={[styles.targetTagText, !e.isOnline && { color: Colors.danger }]}>{e.targetName}</Text>
+              </View>
+            </TouchableOpacity>
+          ))
         )}
-        {employees.map((e) => (
-          <TouchableOpacity key={e.id} style={styles.empRow} onPress={() => setSelectedId(e.id)}>
-            <View style={[styles.statusDot, { backgroundColor: e.isOnline ? "#10B981" : "#6B7280" }]} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.empName}>{e.name}</Text>
-              <Text style={styles.empMeta}>{e.title}</Text>
-            </View>
-            <View style={[styles.targetTag, !e.isOnline && styles.targetTagDanger]}>
-              <MapPin size={12} color={!e.isOnline ? Colors.danger : Colors.secondary} />
-              <Text style={[styles.targetTagText, !e.isOnline && { color: Colors.danger }]}>{e.targetName}</Text>
-            </View>
-          </TouchableOpacity>
-        ))}
       </View>
     </ScrollView>
   );
@@ -197,7 +237,6 @@ const styles = StyleSheet.create({
   greeting: { fontSize: 22, fontWeight: "800" as const, color: Colors.text },
   subtitle: { fontSize: 13, color: Colors.textMuted, marginTop: 2 },
   bellBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border, alignItems: "center", justifyContent: "center" },
-  bellDot: { position: "absolute", top: 10, right: 10, width: 8, height: 8, borderRadius: 4, backgroundColor: Colors.danger, borderWidth: 1, borderColor: Colors.surface },
   mapWrap: { marginHorizontal: 16, borderRadius: 16, overflow: "hidden", borderWidth: 1, borderColor: Colors.border },
   legendRow: { flexDirection: "row", flexWrap: "wrap", gap: 12, marginHorizontal: 16, marginTop: 10 },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },

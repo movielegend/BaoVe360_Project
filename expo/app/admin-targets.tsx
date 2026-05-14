@@ -1,8 +1,7 @@
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
-import { useSharedData } from "@/providers/SharedDataProvider";
-import { useRouter } from "expo-router";
-import React, { useState } from "react";
+import { useRouter, useFocusEffect } from "expo-router";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -13,6 +12,8 @@ import {
   Alert,
   Platform,
   Modal,
+  ActivityIndicator,
+  KeyboardAvoidingView,
 } from "react-native";
 import * as Location from "expo-location";
 import {
@@ -29,44 +30,147 @@ import {
   UserPlus,
   Save,
   X,
+  Users,
 } from "lucide-react-native";
 import GoogleMapView from "@/components/GoogleMapView";
+import { API, TARGETS } from "@/constants/api"; // <-- THỂM TARGETS VÀO IMPORT
+import { useNotification } from "@/providers/NotificationProvider";
+
+interface EmployeeFromAPI {
+  id: number;
+  userCode: string;
+  fullName: string;
+  phone: string;
+  idCard: string;
+  role: string;
+  title: string;
+  team: string;
+  joinDate: string;
+  avatar: string | null;
+  status: string;
+}
+
+interface LocalTarget {
+  id: string;
+  name: string;
+  address: string;
+  lat: number;
+  lng: number;
+  radius: number;
+  ratePerHour: number;
+}
 
 export default function AdminTargetsScreen() {
   const router = useRouter();
-  const { isAdmin, isLeader } = useAuth();
-  const { targets, users, upsertTarget, deleteTarget, dispatchEmployee } = useSharedData();
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [creating, setCreating] = useState<boolean>(false);
+  const { user, isAdmin, isLeader } = useAuth();
+  const { showNotification } = useNotification();
+  const [users, setUsers] = useState<EmployeeFromAPI[]>([]);
+  const [isLoadingUsers, setIsLoadingUsers] = useState(true);
   const [pickerForId, setPickerForId] = useState<string | null>(null);
-  const [pinLoading, setPinLoading] = useState<boolean>(false);
-  const [form, setForm] = useState({ name: "", address: "", lat: "", lng: "", radius: "50", ratePerHour: "", bonus: "0" });
-
-  const editing = targets.find((t) => t.id === editingId) ?? null;
+  const [creatingTarget, setCreatingTarget] = useState(false);
+  const [editingTarget, setEditingTarget] = useState<LocalTarget | null>(null);
+  const [pinLoading, setPinLoading] = useState(false);
+  const [targets, setTargets] = useState<LocalTarget[]>([]);
+  const [isLoadingTargets, setIsLoadingTargets] = useState(true);
+  const [targetForm, setTargetForm] = useState<{
+    name: string;
+    address: string;
+    lat: string;
+    lng: string;
+    radius: string;
+    ratePerHour: string;
+  }>({
+    name: "",
+    address: "",
+    lat: "0",
+    lng: "0",
+    radius: "50",
+    ratePerHour: "25000",
+  });
+  const [isSavingTarget, setIsSavingTarget] = useState(false);
+  const [assignments, setAssignments] = useState<Record<string, string>>({});
+  const [selectedDispatchUserId, setSelectedDispatchUserId] = useState<string | null>(null);
+  
   const pickerFor = targets.find((t) => t.id === pickerForId) ?? null;
   const teamMembers = users.filter((u) => u.role !== "admin");
 
-  const openCreate = () => {
-    setForm({ name: "", address: "", lat: "", lng: "", radius: "50", ratePerHour: "", bonus: "0" });
-    setEditingId(null);
-    setCreating(true);
+  const fetchData = async () => {
+    try {
+      setIsLoadingTargets(true);
+      setIsLoadingUsers(true);
+      
+      console.log("🔄 Bắt đầu fetch dữ liệu...");
+      
+      const targetsRes = await fetch(API.TARGETS.LIST, {
+        headers: { "Authorization": `Bearer ${user?.token}` },
+      });
+      
+      
+      console.log("✅ Response targets:", targetsRes.ok, targetsRes.status);
+      
+      if (targetsRes.ok) {
+        const data = await targetsRes.json();
+        console.log("📊 Dữ liệu targets từ API:", data);
+        
+        if (data && data.length > 0) {
+          setTargets(data);
+        } else {
+          console.log("⚠️ API trả về rỗng, dùng TARGETS mẫu");
+          setTargets(TARGETS);
+        }
+      } else {
+        console.log("⚠️ Lỗi API, dùng TARGETS mẫu");
+        setTargets(TARGETS);
+      }
+      
+      const usersRes = await fetch(API.ADMIN.USERS, {
+        headers: { "Authorization": `Bearer ${user?.token}` },
+      });
+      
+      if (usersRes.ok) setUsers((await usersRes.json()).filter((u: EmployeeFromAPI) => u.role !== "admin"));
+
+      if (isAdmin) {
+        const assignRes = await fetch(API.ASSIGNMENTS.LIST, {
+          headers: { "Authorization": `Bearer ${user?.token}` },
+        });
+        if (assignRes.ok) {
+          const data = await assignRes.json();
+          setAssignments(data.assignments || {});
+        } else {
+          setAssignments({});
+        }
+      } else {
+        setAssignments({});
+      }
+      
+    } catch (e) {
+      console.error("❌ Lỗi tổng fetchData:", e);
+      setTargets(TARGETS);
+    } finally {
+      setIsLoadingTargets(false);
+      setIsLoadingUsers(false);
+    }
   };
 
-  const openEdit = (id: string) => {
-    const t = targets.find((x) => x.id === id);
-    if (!t) return;
-    setForm({
-      name: t.name,
-      address: t.address,
-      lat: String(t.lat),
-      lng: String(t.lng),
-      radius: String(t.radius),
-      ratePerHour: String(t.ratePerHour),
-      bonus: String(t.bonus),
-    });
-    setEditingId(id);
-    setCreating(true);
-  };
+  useFocusEffect(
+    useCallback(() => {
+      if (!isAdmin && !isLeader) return;
+      fetchData();
+    }, [isAdmin, isLeader, user?.token])
+  );
+  
+  useEffect(() => {
+    if (pickerForId) {
+      setSelectedDispatchUserId(null);
+      if (isAdmin) fetchData();
+    }
+  }, [pickerForId]);
+
+  if (!isAdmin && !isLeader) {
+    return (
+      <View style={styles.unauthorized}><Text style={styles.unauthorizedText}>Không có quyền</Text></View>
+    );
+  }
 
   const pinCurrentLocation = async () => {
     try {
@@ -77,7 +181,11 @@ export default function AdminTargetsScreen() {
         return;
       }
       const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-      setForm((p) => ({ ...p, lat: loc.coords.latitude.toFixed(6), lng: loc.coords.longitude.toFixed(6) }));
+      setTargetForm((p) => ({
+        ...p,
+        lat: loc.coords.latitude.toFixed(6),
+        lng: loc.coords.longitude.toFixed(6),
+      }));
     } catch {
       Alert.alert("Lỗi", "Không thể lấy vị trí hiện tại.");
     } finally {
@@ -85,56 +193,181 @@ export default function AdminTargetsScreen() {
     }
   };
 
-  if (!isAdmin && !isLeader) {
-    return (
-      <View style={styles.unauthorized}><Text style={styles.unauthorizedText}>Không có quyền</Text></View>
-    );
-  }
+  const handleMapPress = (lat: number, lng: number) => {
+    setTargetForm((p) => ({
+      ...p,
+      lat: lat.toFixed(6),
+      lng: lng.toFixed(6),
+    }));
+  };
 
-  const handleSave = () => {
-    if (!form.name || !form.lat || !form.lng || !form.ratePerHour) {
+  const handleSaveTarget = async () => {
+    if (!targetForm.name || !targetForm.lat || !targetForm.lng || !targetForm.ratePerHour) {
       Alert.alert("Lỗi", "Vui lòng nhập đầy đủ thông tin");
       return;
     }
-    const lat = parseFloat(form.lat);
-    const lng = parseFloat(form.lng);
-    if (editing) {
-      upsertTarget({
-        ...editing,
-        name: form.name,
-        address: form.address,
-        lat, lng,
-        radius: parseInt(form.radius) || 50,
-        ratePerHour: parseFloat(form.ratePerHour),
-        bonus: parseFloat(form.bonus) || 0,
-      });
-      Alert.alert("Đã lưu", "Cập nhật mục tiêu thành công. Nhân viên đã gán sẽ dùng tọa độ mới khi chấm công.");
-    } else {
-      const id = `MT${String(targets.length + 1).padStart(3, '0')}`;
-      upsertTarget({
-        id, name: form.name, address: form.address || `${lat}, ${lng}`,
-        lat, lng,
-        radius: parseInt(form.radius) || 50,
-        ratePerHour: parseFloat(form.ratePerHour),
-        bonus: parseFloat(form.bonus) || 0,
-        assignedEmployees: [],
-      });
-      Alert.alert("Thành công", "Đã thêm mục tiêu mới");
+    
+    const lat = parseFloat(targetForm.lat);
+    const lng = parseFloat(targetForm.lng);
+    const radius = parseInt(targetForm.radius);
+    const rate = parseFloat(targetForm.ratePerHour);
+    
+    if (isNaN(lat) || isNaN(lng) || isNaN(radius) || isNaN(rate)) {
+      Alert.alert("Lỗi", "Vĩ độ, kinh độ, bán kính và đơn giá phải là số");
+      return;
     }
-    setCreating(false);
-    setEditingId(null);
+    
+    setIsSavingTarget(true);
+    try {
+      const url = editingTarget ? API.TARGETS.UPDATE(editingTarget.id) : API.TARGETS.CREATE;
+      const method = editingTarget ? "PUT" : "POST";
+      
+      const response = await fetch(url, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${user?.token}`,
+        },
+        body: JSON.stringify({
+          name: targetForm.name,
+          address: targetForm.address,
+          latitude: lat,
+          longitude: lng,
+          radiusMeters: radius,
+          ratePerHour: rate,
+        }),
+      });
+      
+      if (response.ok) {
+        Alert.alert("Thành công", editingTarget ? "Cập nhật mục tiêu thành công" : "Tạo mục tiêu thành công");
+        setCreatingTarget(false);
+        setEditingTarget(null);
+        setTargetForm({ name: "", address: "", lat: "0", lng: "0", radius: "50", ratePerHour: "25000" });
+        fetchData();
+      } else {
+        const data = await response.json();
+        throw new Error(data.error || "Lưu thất bại");
+      }
+    } catch (e: any) {
+      Alert.alert("Lỗi", e.message || "Lưu thất bại, vui lòng thử lại");
+    } finally {
+      setIsSavingTarget(false);
+    }
   };
 
-  const handleDelete = (id: string, name: string) => {
-    Alert.alert("Xóa mục tiêu", `Xác nhận xóa "${name}"?`, [
+  const openEditTarget = (t: LocalTarget) => {
+    setEditingTarget(t);
+    setTargetForm({
+      name: t.name,
+      address: t.address || "",
+      lat: String(t.lat || 0),
+      lng: String(t.lng || 0),
+      radius: String(t.radius || 50),
+      ratePerHour: String(t.ratePerHour || 25000),
+    });
+    setCreatingTarget(true);
+  };
+
+  const handleDeleteTarget = async (targetId: string) => {
+    const targetToDelete = targets.find(t => t.id === targetId);
+    if (!targetToDelete || !isAdmin) return;
+    
+    Alert.alert("Xóa mục tiêu", `Xác nhận xóa "${targetToDelete.name}"?`, [
       { text: "Hủy", style: "cancel" },
-      { text: "Xóa", style: "destructive", onPress: () => deleteTarget(id) },
+      {
+        text: "Xóa",
+        style: "destructive",
+        onPress: async () => {
+          try {
+            const response = await fetch(API.TARGETS.DELETE(targetId), {
+              method: "DELETE",
+              headers: { "Authorization": `Bearer ${user?.token}` },
+            });
+            if (response.ok) {
+              Alert.alert("Thành công", "Xóa mục tiêu thành công");
+              fetchData();
+            }
+          } catch (err) {
+            Alert.alert("Lỗi", "Xóa thất bại");
+          }
+        },
+      },
     ]);
   };
 
-  const handleDispatch = (targetId: string, empId: string) => {
-    dispatchEmployee(empId, targetId);
+  const handleAssign = async () => {
+    if (!isAdmin || !pickerFor || !selectedDispatchUserId) return;
+    try {
+      const current = assignments[selectedDispatchUserId];
+      if (current && current !== pickerFor.id) {
+        const proceed = await new Promise((resolve) => {
+          Alert.alert(
+            "Xác nhận",
+            "Tài khoản này đang được điều động ở vị trí khác. Bạn có muốn chuyển sang vị trí mới không?",
+            [
+              { text: "Hủy", style: "cancel", onPress: () => resolve(false) },
+              { text: "Đồng ý", onPress: () => resolve(true) },
+            ]
+          );
+        });
+        if (!proceed) return;
+      }
+
+      const res = await fetch(API.ASSIGNMENTS.ASSIGN, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${user?.token}`,
+        },
+        body: JSON.stringify({ userId: Number(selectedDispatchUserId), targetId: pickerFor.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Điều động thất bại");
+
+      showNotification({
+        title: "Điều động vị trí",
+        message: "Đã điều động thành công",
+        type: "success",
+      });
+      await fetchData();
+      Alert.alert("Thành công", "Điều động nhân viên thành công!");
+      setPickerForId(null);
+    } catch (e: any) {
+      Alert.alert("Lỗi", e?.message || "Điều động thất bại");
+    }
   };
+
+  const handleRevoke = async () => {
+    if (!isAdmin || !selectedDispatchUserId) return;
+    try {
+      const res = await fetch(API.ASSIGNMENTS.REVOKE(selectedDispatchUserId), {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${user?.token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Hủy điều động thất bại");
+      await fetchData();
+      Alert.alert("Thành công", "Đã hủy điều động");
+    } catch (e: any) {
+      Alert.alert("Lỗi", e?.message || "Hủy điều động thất bại");
+    }
+  };
+
+  if (isLoadingTargets) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color={Colors.text} /></TouchableOpacity>
+          <Text style={styles.headerTitle}>Quản lý mục tiêu</Text>
+          <View style={{ width: 36 }} />
+        </View>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.secondary} />
+          <Text style={styles.loadingText}>Đang tải dữ liệu...</Text>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -143,19 +376,27 @@ export default function AdminTargetsScreen() {
         <Text style={styles.headerTitle}>Quản lý mục tiêu</Text>
         <View style={{ flexDirection: "row", gap: 4 }}>
           <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}><Home size={22} color={Colors.text} /></TouchableOpacity>
-          {isAdmin && (
-            <TouchableOpacity onPress={openCreate} style={styles.iconBtn}><Plus size={24} color={Colors.secondary} /></TouchableOpacity>
-          )}
+          {isAdmin && <TouchableOpacity onPress={() => { setEditingTarget(null); setTargetForm({ name: "", address: "", lat: "0", lng: "0", radius: "50", ratePerHour: "25000" }); setCreatingTarget(true); }} style={styles.iconBtn}><Plus size={24} color={Colors.secondary} /></TouchableOpacity>}
         </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.list}>
-        <View style={styles.mapWrap}>
-          <GoogleMapView
-            height={240}
-            markers={targets.map((t) => ({ id: t.id, lat: t.lat, lng: t.lng, title: t.name, subtitle: `${t.ratePerHour.toLocaleString("vi-VN")}đ/h`, color: "#F59E0B", radius: t.radius }))}
-          />
-        </View>
+        {targets.length > 0 && (
+          <View style={styles.mapWrap}>
+            <GoogleMapView
+              height={240}
+              markers={targets.map((t) => ({
+                id: t.id,
+                lat: t.lat,
+                lng: t.lng,
+                title: t.name,
+                subtitle: t.ratePerHour ? `${t.ratePerHour.toLocaleString("vi-VN")}đ/h` : "",
+                color: "#F59E0B",
+                radius: t.radius || 50,
+              }))}
+            />
+          </View>
+        )}
 
         {targets.map((t) => (
           <View key={t.id} style={styles.card}>
@@ -167,82 +408,77 @@ export default function AdminTargetsScreen() {
               </View>
               {isAdmin && (
                 <View style={{ flexDirection: "row", gap: 6 }}>
-                  <TouchableOpacity onPress={() => openEdit(t.id)} style={styles.smallBtn}><Edit3 size={16} color={Colors.secondary} /></TouchableOpacity>
-                  <TouchableOpacity onPress={() => handleDelete(t.id, t.name)} style={styles.smallBtn}><Trash2 size={16} color={Colors.danger} /></TouchableOpacity>
+                  <TouchableOpacity onPress={() => openEditTarget(t)} style={styles.smallBtn}><Edit3 size={16} color={Colors.secondary} /></TouchableOpacity>
+                  <TouchableOpacity onPress={() => handleDeleteTarget(t.id)} style={styles.smallBtn}><Trash2 size={16} color={Colors.danger} /></TouchableOpacity>
                 </View>
               )}
             </View>
             <View style={styles.detailRow}>
               <MapPin size={14} color={Colors.textMuted} />
-              <Text style={styles.detailText}>{t.address}</Text>
+              <Text style={styles.detailText}>{t.address || "Chưa có địa chỉ"}</Text>
             </View>
             <View style={styles.detailRow}>
               <Navigation size={14} color={Colors.textMuted} />
-              <Text style={styles.detailText}>{t.lat.toFixed(6)}, {t.lng.toFixed(6)} · {t.radius}m</Text>
+              <Text style={styles.detailText}>{t.lat ? t.lat.toFixed(6) : "0.000000"}, {t.lng ? t.lng.toFixed(6) : "0.000000"} · {t.radius || 50}m</Text>
             </View>
             <View style={styles.badgeRow}>
               <View style={styles.rateBadge}>
                 <DollarSign size={14} color={Colors.secondary} />
-                <Text style={styles.rateText}>{t.ratePerHour.toLocaleString("vi-VN")}đ/giờ</Text>
+                <Text style={styles.rateText}>{t.ratePerHour ? t.ratePerHour.toLocaleString("vi-VN") : "0"}đ/giờ</Text>
               </View>
-              {t.bonus > 0 && (
-                <View style={[styles.rateBadge, { backgroundColor: "rgba(244,162,97,0.15)" }]}>
-                  <Text style={[styles.rateText, { color: Colors.warning }]}>Thưởng +{t.bonus.toLocaleString("vi-VN")}đ</Text>
-                </View>
-              )}
             </View>
             <TouchableOpacity style={styles.dispatchBtn} onPress={() => setPickerForId(t.id)}>
               <UserPlus size={16} color="#fff" />
-              <Text style={styles.dispatchText}>Điều động ({t.assignedEmployees.length})</Text>
+              <Text style={styles.dispatchText}>Điều động</Text>
             </TouchableOpacity>
           </View>
         ))}
       </ScrollView>
 
-      {/* Create/Edit modal with map */}
-      <Modal visible={creating} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
+      <Modal visible={creatingTarget} animationType="slide" transparent>
+        <KeyboardAvoidingView 
+          style={styles.modalOverlay} 
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          keyboardVerticalOffset={Platform.OS === "ios" ? 100 : 80}
+        >
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>{editing ? "Sửa mục tiêu" : "Thêm mục tiêu"}</Text>
-              <TouchableOpacity onPress={() => { setCreating(false); setEditingId(null); }}><X size={22} color={Colors.text} /></TouchableOpacity>
+              <Text style={styles.modalTitle}>{editingTarget ? "Sửa mục tiêu" : "Thêm mục tiêu"}</Text>
+              <TouchableOpacity onPress={() => { setCreatingTarget(false); setEditingTarget(null); }}><X size={22} color={Colors.text} /></TouchableOpacity>
             </View>
-            <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
-              <Text style={styles.fieldLabel}>Chạm vào bản đồ để ghim vị trí chấm công</Text>
+            <ScrollView contentContainerStyle={{ padding: 16, gap: 8, paddingBottom: 100 }}>
+              <Text style={styles.fieldLabel}>Chạm vào bản đồ để ghim vị trí</Text>
               <View style={{ borderRadius: 12, overflow: "hidden" }}>
                 <GoogleMapView
                   height={220}
-                  markers={form.lat && form.lng ? [{ id: "pin", lat: parseFloat(form.lat), lng: parseFloat(form.lng), title: form.name || "Vị trí mới", color: "#F59E0B", radius: parseInt(form.radius) || 50 }] : []}
-                  centerLat={form.lat ? parseFloat(form.lat) : undefined}
-                  centerLng={form.lng ? parseFloat(form.lng) : undefined}
-                  onMapPress={(lat, lng) => setForm((p) => ({ ...p, lat: lat.toFixed(6), lng: lng.toFixed(6) }))}
+                  markers={targetForm.lat && targetForm.lng ? [{ id: "pin", lat: parseFloat(targetForm.lat) || 0, lng: parseFloat(targetForm.lng) || 0, title: targetForm.name || "Vị trí mới", color: "#F59E0B", radius: parseInt(targetForm.radius) || 50 }] : []}
+                  centerLat={parseFloat(targetForm.lat) || 21.0285}
+                  centerLng={parseFloat(targetForm.lng) || 105.8542}
+                  onMapPress={handleMapPress}
                 />
               </View>
-              <TextInput style={styles.input} placeholder="Tên mục tiêu" placeholderTextColor={Colors.textMuted} value={form.name} onChangeText={(t) => setForm({ ...form, name: t })} />
-              <TextInput style={styles.input} placeholder="Địa chỉ" placeholderTextColor={Colors.textMuted} value={form.address} onChangeText={(t) => setForm({ ...form, address: t })} />
+              <Field label="Tên mục tiêu" value={targetForm.name} onChange={(v) => setTargetForm({ ...targetForm, name: v })} />
+              <Field label="Địa chỉ" value={targetForm.address} onChange={(v) => setTargetForm({ ...targetForm, address: v })} />
               <View style={styles.rowInputs}>
-                <TextInput style={[styles.input, styles.half]} placeholder="Vĩ độ" placeholderTextColor={Colors.textMuted} keyboardType="decimal-pad" value={form.lat} onChangeText={(t) => setForm({ ...form, lat: t })} />
-                <TextInput style={[styles.input, styles.half]} placeholder="Kinh độ" placeholderTextColor={Colors.textMuted} keyboardType="decimal-pad" value={form.lng} onChangeText={(t) => setForm({ ...form, lng: t })} />
+                <Field label="Vĩ độ" value={targetForm.lat} onChange={(v) => setTargetForm({ ...targetForm, lat: v })} keyboard="decimal-pad" />
+                <Field label="Kinh độ" value={targetForm.lng} onChange={(v) => setTargetForm({ ...targetForm, lng: v })} keyboard="decimal-pad" />
               </View>
               <View style={styles.rowInputs}>
-                <TextInput style={[styles.input, styles.half]} placeholder="Bán kính (m)" placeholderTextColor={Colors.textMuted} keyboardType="number-pad" value={form.radius} onChangeText={(t) => setForm({ ...form, radius: t })} />
-                <TextInput style={[styles.input, styles.half]} placeholder="Đơn giá/giờ" placeholderTextColor={Colors.textMuted} keyboardType="number-pad" value={form.ratePerHour} onChangeText={(t) => setForm({ ...form, ratePerHour: t })} />
+                <Field label="Bán kính (m)" value={targetForm.radius} onChange={(v) => setTargetForm({ ...targetForm, radius: v })} keyboard="number-pad" />
+                <Field label="Đơn giá/giờ" value={targetForm.ratePerHour} onChange={(v) => setTargetForm({ ...targetForm, ratePerHour: v })} keyboard="number-pad" />
               </View>
-              <TextInput style={styles.input} placeholder="Thưởng cố định (vnđ)" placeholderTextColor={Colors.textMuted} keyboardType="number-pad" value={form.bonus} onChangeText={(t) => setForm({ ...form, bonus: t })} />
               <TouchableOpacity style={styles.pinBtn} onPress={pinCurrentLocation} disabled={pinLoading}>
                 <Crosshair size={16} color={Colors.secondary} />
                 <Text style={styles.pinBtnText}>{pinLoading ? "Đang lấy..." : "Dùng vị trí hiện tại"}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.addBtn} onPress={handleSave}>
-                <Save size={16} color="#fff" />
-                <Text style={styles.addBtnText}>{editing ? "Lưu thay đổi" : "Thêm mục tiêu"}</Text>
+              <TouchableOpacity style={styles.saveBtn} onPress={handleSaveTarget} disabled={isSavingTarget}>
+                {isSavingTarget ? <ActivityIndicator color="#fff" /> : <><Save size={16} color="#fff" /><Text style={styles.saveText}>{editingTarget ? "Cập nhật" : "Thêm mục tiêu"}</Text></>}
               </TouchableOpacity>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* Dispatch picker */}
       <Modal visible={!!pickerFor} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
@@ -250,7 +486,8 @@ export default function AdminTargetsScreen() {
               <Text style={styles.modalTitle}>Điều động · {pickerFor?.name}</Text>
               <TouchableOpacity onPress={() => setPickerForId(null)}><X size={22} color={Colors.text} /></TouchableOpacity>
             </View>
-            <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
+            <View style={{ flex: 1 }}>
+              <ScrollView contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 92 }}>
               <View style={{ borderRadius: 12, overflow: "hidden" }}>
                 {pickerFor && (
                   <GoogleMapView
@@ -260,29 +497,73 @@ export default function AdminTargetsScreen() {
                 )}
               </View>
               <Text style={styles.fieldLabel}>Chọn nhân viên / đội trưởng để điều động (sẽ gửi thông báo)</Text>
-              {teamMembers.length === 0 && (
-                <Text style={[styles.fieldLabel, { textAlign: "center", marginTop: 12 }]}>Chưa có nhân viên. Hãy duyệt các yêu cầu đăng ký trước.</Text>
+              
+              {isLoadingUsers ? (
+                <View style={{ padding: 24, alignItems: "center" }}>
+                  <ActivityIndicator size="small" color={Colors.secondary} />
+                </View>
+              ) : teamMembers.length === 0 ? (
+                <View style={{ padding: 24, alignItems: "center" }}>
+                  <Users size={36} color={Colors.textMuted} />
+                  <Text style={{ color: Colors.textMuted, marginTop: 8, textAlign: "center" }}>
+                    Chưa có nhân viên. Hãy duyệt các yêu cầu đăng ký trước.
+                  </Text>
+                </View>
+              ) : (
+                teamMembers.map((emp) => {
+                  const empKey = String(emp.id);
+                  const assignedTo = assignments[empKey] || null;
+                  const assignedHere = assignedTo === pickerFor?.id;
+                  const isSelected = selectedDispatchUserId === empKey;
+                  return (
+                    <TouchableOpacity
+                      key={emp.id}
+                      onPress={() => setSelectedDispatchUserId(empKey)}
+                      style={[styles.empPick, isSelected && styles.empPickSelected, assignedHere && styles.empPickActive]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.name}>{emp.fullName}</Text>
+                        <Text style={styles.code}>{emp.title}</Text>
+                      </View>
+                      <Text style={[styles.assignedTag, assignedHere && { color: Colors.secondary }]}>
+                        {assignedHere ? "Đã điều động" : "Chưa điều động"}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })
               )}
-              {teamMembers.map((emp) => {
-                const assigned = pickerFor?.assignedEmployees.includes(emp.id);
-                return (
+              </ScrollView>
+              {isAdmin && (
+                <View style={styles.dispatchBar}>
                   <TouchableOpacity
-                    key={emp.id}
-                    onPress={() => pickerFor && handleDispatch(pickerFor.id, emp.id)}
-                    style={[styles.empPick, assigned && styles.empPickActive]}
+                    style={[styles.dispatchBarBtn, styles.dispatchBarBtnSecondary, !selectedDispatchUserId && styles.dispatchBarBtnDisabled]}
+                    onPress={handleRevoke}
+                    disabled={!selectedDispatchUserId}
                   >
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.name}>{emp.name}</Text>
-                      <Text style={styles.code}>{emp.title}</Text>
-                    </View>
-                    <Text style={[styles.assignedTag, assigned && { color: Colors.secondary }]}>{assigned ? "Đã giao" : "Điều động"}</Text>
+                    <Text style={styles.dispatchBarBtnTextSecondary}>Hủy điều động</Text>
                   </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+                  <TouchableOpacity
+                    style={[styles.dispatchBarBtn, !pickerFor || !selectedDispatchUserId ? styles.dispatchBarBtnDisabled : null]}
+                    onPress={handleAssign}
+                    disabled={!pickerFor || !selectedDispatchUserId}
+                  >
+                    <Text style={styles.dispatchBarBtnText}>Điều động</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
           </View>
         </View>
       </Modal>
+    </View>
+  );
+}
+
+function Field({ label, value, onChange, keyboard }: { label: string; value: string; onChange: (v: string) => void; keyboard?: "default" | "number-pad" | "decimal-pad" }) {
+  return (
+    <View style={{ gap: 4 }}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <TextInput style={styles.input} value={value} onChangeText={onChange} keyboardType={keyboard ?? "default"} placeholderTextColor={Colors.textMuted} />
     </View>
   );
 }
@@ -296,7 +577,7 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
   list: { padding: 16, paddingBottom: 24, gap: 12 },
   mapWrap: { borderRadius: 14, overflow: "hidden", borderWidth: 1, borderColor: Colors.border },
-  card: { backgroundColor: Colors.surface, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: Colors.border },
+  card: { backgroundColor: Colors.surface, borderRadius: 16, padding: 16, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
   cardHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 10 },
   iconCircle: { width: 40, height: 40, borderRadius: 10, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
   smallBtn: { width: 32, height: 32, borderRadius: 8, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
@@ -309,19 +590,27 @@ const styles = StyleSheet.create({
   rateText: { color: Colors.secondary, fontSize: 13, fontWeight: "700" as const },
   dispatchBtn: { marginTop: 10, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.secondary, paddingVertical: 10, borderRadius: 10 },
   dispatchText: { color: "#fff", fontSize: 13, fontWeight: "700" as const },
+  loadingContainer: { flex: 1, alignItems: "center", justifyContent: "center" },
+  loadingText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" },
-  modalCard: { backgroundColor: Colors.primary, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "92%" },
+  modalCard: { backgroundColor: Colors.primary, borderTopLeftRadius: 20, borderTopRightRadius: 20, height: "92%" },
   modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderBottomWidth: 1, borderBottomColor: Colors.border },
   modalTitle: { fontSize: 16, fontWeight: "800" as const, color: Colors.text },
   fieldLabel: { fontSize: 12, color: Colors.textMuted, marginTop: 4 },
   input: { backgroundColor: Colors.surfaceLight, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: Colors.text, fontSize: 14, borderWidth: 1, borderColor: Colors.border },
   rowInputs: { flexDirection: "row", gap: 8 },
-  half: { flex: 1 },
-  addBtn: { flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", backgroundColor: Colors.secondary, borderRadius: 10, paddingVertical: 14, marginTop: 4 },
-  addBtnText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
   pinBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "rgba(0,200,151,0.1)", borderRadius: 10, paddingVertical: 12, borderWidth: 1, borderColor: "rgba(0,200,151,0.3)" },
   pinBtnText: { color: Colors.secondary, fontSize: 13, fontWeight: "700" as const },
+  saveBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.secondary, borderRadius: 10, paddingVertical: 14, marginTop: 12 },
+  saveText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
   empPick: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, backgroundColor: Colors.surface, borderRadius: 12, borderWidth: 1, borderColor: Colors.border },
   empPickActive: { borderColor: Colors.secondary, backgroundColor: "rgba(0,200,151,0.08)" },
+  empPickSelected: { borderColor: Colors.textMuted },
   assignedTag: { fontSize: 12, color: Colors.textMuted, fontWeight: "700" as const },
+  dispatchBar: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", gap: 10, padding: 16, backgroundColor: Colors.primary, borderTopWidth: 1, borderTopColor: Colors.border },
+  dispatchBarBtn: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 14, borderRadius: 12, backgroundColor: Colors.secondary },
+  dispatchBarBtnSecondary: { backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
+  dispatchBarBtnDisabled: { opacity: 0.4 },
+  dispatchBarBtnText: { color: "#fff", fontSize: 14, fontWeight: "800" as const },
+  dispatchBarBtnTextSecondary: { color: Colors.text, fontSize: 14, fontWeight: "800" as const },
 });

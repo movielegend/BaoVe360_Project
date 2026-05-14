@@ -1,17 +1,34 @@
-// Tự động chọn URL dựa trên môi trường
-let BASE_URL: string;
+import { Platform } from "react-native";
+import Constants from "expo-constants";
 
 // Kiểm tra xem có phải chạy trên web (laptop) không
 const isWeb = typeof window !== 'undefined' && window.location.hostname === 'localhost';
+// ======================
+// Bước 1: Khai báo hàm trước
+// ======================
+const getBaseUrl = (): string => {
+  if (Platform.OS === "web") {
+    return "http://localhost:3001/api";
+  } else {
+    // Dùng IP từ Expo QR Code
+    const expoHost = Constants.expoConfig?.hostUri;
+    if (expoHost) {
+      const ip = expoHost.split(':')[0];
+      return `http://${ip}:3001/api`;
+    }
+    // Fallback IP (thay bằng IP của bạn nếu cần)
+    return "http://192.168.111.107:3001/api";
+  }
+};
 
-if (isWeb) {
-  // Trên laptop (web) dùng localhost
-  BASE_URL = "http://localhost:3001/api";
-} else {
-  // Trên điện thoại dùng IP máy tính
-  BASE_URL = "http://192.168.111.122:3001/api";
-}
+// ======================
+// Bước 2: Khai báo BASE_URL sau khi có hàm
+// ======================
+const BASE_URL = getBaseUrl();
 
+// ======================
+// Bước 3: Dùng BASE_URL
+// ======================
 export const API = {
   BASE_URL,
   AUTH: {
@@ -24,12 +41,20 @@ export const API = {
   },
   CHECK_IN: {
     CREATE: `${BASE_URL}/checkin`,
-    HISTORY: `${BASE_URL}/checkin/history`,
+    HISTORY: (userId: number) => `${BASE_URL}/checkin/history/${userId}`,
     OFFLINE_SYNC: `${BASE_URL}/checkin/sync`,
   },
   TARGETS: {
     LIST: `${BASE_URL}/targets`,
     CREATE: `${BASE_URL}/targets`,
+    UPDATE: (id: string) => `${BASE_URL}/targets/${id}`,
+    DELETE: (id: string) => `${BASE_URL}/targets/${id}`,
+  },
+  ASSIGNMENTS: {
+    LIST: `${BASE_URL}/assignments`,
+    ME: `${BASE_URL}/assignments/me`,
+    ASSIGN: `${BASE_URL}/assignments`,
+    REVOKE: (userId: number | string) => `${BASE_URL}/assignments/${userId}/revoke`,
   },
   SCHEDULE: {
     LIST: `${BASE_URL}/schedule`,
@@ -61,6 +86,11 @@ export const API = {
     PAYROLL: `${BASE_URL}/admin/payroll`,
     GENERATE_PAYROLL: `${BASE_URL}/admin/payroll/generate`,
     INVENTORY: `${BASE_URL}/admin/inventory`,
+    EQUIPMENT_REPORTS: `${BASE_URL}/admin/equipment-reports`,
+    APPROVE_EQUIPMENT_REPORT: (id: number) => `${BASE_URL}/admin/equipment-reports/${id}/approve`,
+    UPDATE_USER: (id: number) => `${BASE_URL}/users/${id}`,
+    SHIFTS: `${BASE_URL}/admin/shifts`, // <-- THÊM DÒNG NÀY
+    SHIFT: (id: number) => `${BASE_URL}/admin/shifts/${id}`, // <-- THÊM DÒNG NÀY
   },
 };
 

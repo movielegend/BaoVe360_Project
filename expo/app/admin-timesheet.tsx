@@ -1,233 +1,411 @@
 import Colors from "@/constants/colors";
-import { useAuth } from "@/providers/AuthProvider";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useMemo, useState } from "react";
+import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
+import React, { useState, useCallback } from "react";
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Platform,
+  ActivityIndicator,
   Alert,
+  Platform,
+  Image,
 } from "react-native";
-import { File, Paths } from "expo-file-system";
-import * as Sharing from "expo-sharing";
-import {
-  ChevronLeft,
-  Home,
-  ClipboardList,
-  CheckCircle,
-  XCircle,
-  Clock,
-  FileSpreadsheet,
-  ChevronRight,
-  ChevronLeft as ChevronLeftIcon,
-} from "lucide-react-native";
+import { ChevronLeft, Calendar, CheckCircle, Clock, XCircle, MapPin, User } from "lucide-react-native";
+import { API } from "@/constants/api";
+import { useAuth } from "@/providers/AuthProvider";
 
-interface DayEntry {
-  date: string;
-  status: "worked" | "off" | "leave" | "absent";
-  inTime?: string;
-  outTime?: string;
-  hours?: number;
-  target?: string;
-  late?: number;
+interface CheckInFromAPI {
+  id: number;
+  userId: number;
+  checkType: string;
+  latitude: number;
+  longitude: number;
+  checkTime: string;
+  photoUri: string | null;
 }
 
-const STATUS_LABEL: Record<DayEntry["status"], string> = {
-  worked: "Đã làm",
-  off: "Nghỉ",
-  leave: "Nghỉ phép",
-  absent: "Vắng",
-};
-
-function genMonth(year: number, month: number, name: string): DayEntry[] {
-  const days = new Date(year, month + 1, 0).getDate();
-  const out: DayEntry[] = [];
-  for (let d = 1; d <= days; d++) {
-    const date = `${String(d).padStart(2, "0")}/${String(month + 1).padStart(2, "0")}/${year}`;
-    const dow = new Date(year, month, d).getDay();
-    const seed = (d * 7 + name.length) % 13;
-    let status: DayEntry["status"] = "worked";
-    if (dow === 0) status = "off";
-    else if (seed === 3) status = "leave";
-    else if (seed === 7) status = "absent";
-    if (status === "worked") {
-      out.push({
-        date, status,
-        inTime: "07:55", outTime: "16:05", hours: 8,
-        target: d % 2 === 0 ? "Vị trí A" : "Vị trí B",
-        late: seed % 4 === 0 ? seed : 0,
-      });
-    } else {
-      out.push({ date, status });
-    }
-  }
-  return out;
+interface DayData {
+  date: string;
+  checkIns: CheckInFromAPI[];
+  status: "checked-in" | "absent" | "leave";
 }
 
 export default function AdminTimesheetScreen() {
   const router = useRouter();
-  const { isAdmin, isLeader } = useAuth();
-  const { id, name } = useLocalSearchParams<{ id: string; name: string }>();
-  const [cursor, setCursor] = useState<{ y: number; m: number }>(() => {
-    const d = new Date();
-    return { y: d.getFullYear(), m: d.getMonth() };
-  });
+  const params = useLocalSearchParams();
+  const { user } = useAuth();
+  const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1);
+  const [currentYear, setCurrentYear] = useState(new Date().getFullYear());
+  const [checkIns, setCheckIns] = useState<CheckInFromAPI[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const entries = useMemo(() => genMonth(cursor.y, cursor.m, name ?? "NV"), [cursor, name]);
+  const monthYear = `${currentMonth}/${currentYear}`;
+  const userId = params.id ? parseInt(params.id as string) : null;
 
-  if (!isAdmin && !isLeader) {
-    return <View style={styles.unauthorized}><Text style={styles.unauthorizedText}>Không có quyền</Text></View>;
-  }
-
-  const stats = useMemo(() => {
-    const worked = entries.filter((e) => e.status === "worked").length;
-    const off = entries.filter((e) => e.status === "off").length;
-    const leave = entries.filter((e) => e.status === "leave").length;
-    const absent = entries.filter((e) => e.status === "absent").length;
-    const totalHours = entries.reduce((s, e) => s + (e.hours ?? 0), 0);
-    const totalLate = entries.reduce((s, e) => s + (e.late ?? 0), 0);
-    return { worked, off, leave, absent, totalHours, totalLate };
-  }, [entries]);
-
-  const exportCsv = async () => {
-    const header = ["Ngày", "Trạng thái", "Giờ vào", "Giờ ra", "Số giờ", "Mục tiêu", "Trễ (phút)"];
-    const lines = [header.join(",")];
-    entries.forEach((e) => lines.push([e.date, STATUS_LABEL[e.status], e.inTime ?? "", e.outTime ?? "", e.hours ?? "", e.target ?? "", e.late ?? ""].join(",")));
-    const csv = "\uFEFF" + lines.join("\n");
+  const fetchCheckIns = async () => {
+    if (!userId) return;
+    
     try {
-      if (Platform.OS === "web") {
-        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url; a.download = `cham-cong-${name}-${cursor.m + 1}-${cursor.y}.csv`; a.click();
-        URL.revokeObjectURL(url);
-        return;
+      setIsLoading(true);
+      const response = await fetch(`${API.CHECK_IN.HISTORY(userId)}?monthYear=${monthYear}`, {
+        headers: {
+          "Authorization": `Bearer ${user?.token}`,
+        },
+      });
+      
+      if (response.ok) {
+        const data = await response.json();
+        setCheckIns(data);
       }
-      const file = new File(Paths.cache, `cham-cong-${cursor.m + 1}-${cursor.y}.csv`);
-      file.create({ overwrite: true });
-      file.write(csv);
-      const can = await Sharing.isAvailableAsync();
-      if (can) await Sharing.shareAsync(file.uri, { mimeType: "text/csv", dialogTitle: `Bảng chấm công ${name}` });
-      else Alert.alert("Đã xuất", `File: ${file.uri}`);
-    } catch {
-      Alert.alert("Lỗi", "Không thể xuất file");
+    } catch (e) {
+      console.error(e);
+      Alert.alert("Lỗi", "Không thể lấy dữ liệu chấm công");
+    } finally {
+      setIsLoading(false);
     }
   };
 
-  const monthLabel = `${String(cursor.m + 1).padStart(2, "0")}/${cursor.y}`;
-  const move = (delta: number) => {
-    let m = cursor.m + delta;
-    let y = cursor.y;
-    if (m < 0) { m = 11; y -= 1; }
-    if (m > 11) { m = 0; y += 1; }
-    setCursor({ y, m });
+  useFocusEffect(
+    useCallback(() => {
+      fetchCheckIns();
+    }, [currentMonth, currentYear, userId, user?.token])
+  );
+
+  // Tạo dữ liệu ngày trong tháng
+  const generateDays = (): DayData[] => {
+    const daysInMonth = new Date(currentYear, currentMonth, 0).getDate();
+    const days: DayData[] = [];
+    
+    for (let i = 1; i <= daysInMonth; i++) {
+      const dateStr = `${currentYear}-${String(currentMonth).padStart(2, "0")}-${String(i).padStart(2, "0")}`;
+      const dayCheckIns = checkIns.filter(ci => ci.checkTime.startsWith(dateStr));
+      
+      let status: DayData["status"] = "absent";
+      if (dayCheckIns.length > 0) {
+        status = "checked-in";
+      }
+      
+      days.push({
+        date: dateStr,
+        checkIns: dayCheckIns,
+        status,
+      });
+    }
+    return days;
+  };
+
+  const days = generateDays();
+
+  const getDayStyle = (status: DayData["status"]) => {
+    switch (status) {
+      case "checked-in":
+        return { bg: "#10B98120", border: "#10B981", icon: CheckCircle, iconColor: "#10B981" };
+      case "leave":
+        return { bg: "#F59E0B20", border: "#F59E0B", icon: Clock, iconColor: "#F59E0B" };
+      default:
+        return { bg: "transparent", border: Colors.border, icon: XCircle, iconColor: Colors.textMuted };
+    }
+  };
+
+  const previousMonth = () => {
+    if (currentMonth === 1) {
+      setCurrentMonth(12);
+      setCurrentYear(y => y - 1);
+    } else {
+      setCurrentMonth(m => m - 1);
+    }
+  };
+
+  const nextMonth = () => {
+    if (currentMonth === 12) {
+      setCurrentMonth(1);
+      setCurrentYear(y => y + 1);
+    } else {
+      setCurrentMonth(m => m + 1);
+    }
+  };
+
+  const getFirstDayOfMonth = () => {
+    return new Date(currentYear, currentMonth - 1, 1).getDay();
   };
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color={Colors.text} /></TouchableOpacity>
-        <View style={{ flex: 1 }}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
+          <ChevronLeft size={24} color={Colors.text} />
+        </TouchableOpacity>
+        <View>
           <Text style={styles.headerTitle}>Bảng chấm công</Text>
-          <Text style={styles.headerSub}>{name}</Text>
+          <Text style={styles.headerSubtitle}>{params.name}</Text>
         </View>
-        <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}><Home size={22} color={Colors.text} /></TouchableOpacity>
+        <View style={{ width: 36 }} />
       </View>
 
-      <View style={styles.monthBar}>
-        <TouchableOpacity onPress={() => move(-1)} style={styles.monthNav}><ChevronLeftIcon size={20} color={Colors.text} /></TouchableOpacity>
-        <Text style={styles.monthText}>Tháng {monthLabel}</Text>
-        <TouchableOpacity onPress={() => move(1)} style={styles.monthNav}><ChevronRight size={20} color={Colors.text} /></TouchableOpacity>
+      <View style={styles.monthSelector}>
+        <TouchableOpacity style={styles.monthBtn} onPress={previousMonth}>
+          <ChevronLeft size={20} color={Colors.text} />
+        </TouchableOpacity>
+        <Text style={styles.monthText}>{currentMonth}/{currentYear}</Text>
+        <TouchableOpacity style={styles.monthBtn} onPress={nextMonth}>
+          <ChevronLeft size={20} color={Colors.text} style={{ transform: [{ rotate: "180deg" }] }} />
+        </TouchableOpacity>
       </View>
 
-      <View style={styles.statRow}>
-        <Stat color={Colors.success} label="Làm" value={`${stats.worked}`} />
-        <Stat color={Colors.textMuted} label="Nghỉ" value={`${stats.off}`} />
-        <Stat color={Colors.warning} label="Phép" value={`${stats.leave}`} />
-        <Stat color={Colors.danger} label="Vắng" value={`${stats.absent}`} />
-      </View>
-      <View style={styles.summary}>
-        <Text style={styles.summaryText}>Tổng giờ làm: <Text style={styles.summaryValue}>{stats.totalHours}h</Text></Text>
-        <Text style={styles.summaryText}>Đi trễ: <Text style={[styles.summaryValue, { color: Colors.warning }]}>{stats.totalLate} phút</Text></Text>
-      </View>
-
-      <TouchableOpacity onPress={exportCsv} style={styles.exportBtn}>
-        <FileSpreadsheet size={16} color="#fff" />
-        <Text style={styles.exportText}>Xuất Excel chấm công</Text>
-      </TouchableOpacity>
-
-      <ScrollView contentContainerStyle={styles.list}>
-        {entries.map((e) => (
-          <View key={e.date} style={styles.row}>
-            <Text style={styles.dateText}>{e.date}</Text>
-            <View style={[styles.statusPill, statusStyle(e.status)]}>
-              {e.status === "worked" ? <CheckCircle size={12} color={Colors.success} /> : e.status === "absent" ? <XCircle size={12} color={Colors.danger} /> : <Clock size={12} color={Colors.warning} />}
-              <Text style={[styles.statusPillText, { color: statusColor(e.status) }]}>{STATUS_LABEL[e.status]}</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              {e.status === "worked" ? (
-                <>
-                  <Text style={styles.detail}>{e.inTime} → {e.outTime} · {e.hours}h</Text>
-                  <Text style={styles.detailMuted}>{e.target}{e.late ? ` · trễ ${e.late}p` : ""}</Text>
-                </>
-              ) : (
-                <Text style={styles.detailMuted}>—</Text>
-              )}
-            </View>
+      <ScrollView contentContainerStyle={styles.scroll}>
+        {isLoading ? (
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color={Colors.secondary} />
+            <Text style={styles.loadingText}>Đang tải dữ liệu...</Text>
           </View>
-        ))}
+        ) : (
+          <>
+            <View style={styles.weekHeader}>
+              {["CN", "T2", "T3", "T4", "T5", "T6", "T7"].map((d, i) => (
+                <Text key={i} style={styles.weekDay}>{d}</Text>
+              ))}
+            </View>
+
+            <View style={styles.daysGrid}>
+              {Array(getFirstDayOfMonth()).fill(null).map((_, index) => (
+                <View key={`empty-${index}`} style={[styles.dayCell, { opacity: 0 }]} />
+              ))}
+              
+              {days.map((day, index) => {
+                const style = getDayStyle(day.status);
+                const Icon = style.icon;
+                const dayNumber = parseInt(day.date.split("-")[2]);
+                
+                const checkIn = day.checkIns.find(ci => ci.checkType === "checkin");
+                const checkOut = day.checkIns.find(ci => ci.checkType === "checkout");
+                
+                return (
+                  <TouchableOpacity
+                    key={day.date}
+                    style={[
+                      styles.dayCell,
+                      {
+                        backgroundColor: style.bg,
+                        borderColor: style.border,
+                      },
+                    ]}
+                  >
+                    <Text style={styles.dayNumber}>{dayNumber}</Text>
+                    <Icon size={16} color={style.iconColor} />
+                    {checkIn && <Text style={styles.dayTime}>{checkIn.checkTime.split('T')[1].slice(0, 5)}</Text>}
+                    {checkOut && <Text style={[styles.dayTime, { color: Colors.danger }]}>{checkOut.checkTime.split('T')[1].slice(0, 5)}</Text>}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <View style={styles.legend}>
+              <View style={styles.legendItem}>
+                <CheckCircle size={16} color="#10B981" />
+                <Text style={styles.legendText}>Đi làm</Text>
+              </View>
+              <View style={styles.legendItem}>
+                <Clock size={16} color="#F59E0B" />
+                <Text style={styles.legendText}>Nghỉ phép</Text>
+              </View>
+              <View style={styles.legendItem}>
+                <XCircle size={16} color={Colors.textMuted} />
+                <Text style={styles.legendText}>Vắng</Text>
+              </View>
+            </View>
+
+            <Text style={styles.sectionTitle}>Chi tiết chấm công</Text>
+            {checkIns.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <User size={36} color={Colors.textMuted} />
+                <Text style={styles.emptyText}>Chưa có dữ liệu chấm công cho tháng này</Text>
+              </View>
+            ) : (
+              checkIns.map((ci) => (
+                <View key={ci.id} style={styles.detailCard}>
+                  <View style={styles.detailHeader}>
+                    <View style={[styles.typeBadge, ci.checkType === "checkin" ? styles.checkInBadge : styles.checkOutBadge]}>
+                      <Text style={styles.typeText}>{ci.checkType === "checkin" ? "Vào ca" : "Ra ca"}</Text>
+                    </View>
+                    <Text style={styles.detailDate}>{ci.checkTime.split('T')[0]} {ci.checkTime.split('T')[1].slice(0, 5)}</Text>
+                  </View>
+                  <View style={styles.detailInfo}>
+                    <MapPin size={14} color={Colors.textMuted} />
+                    <Text style={styles.detailLocation}>{ci.latitude.toFixed(6)}, {ci.longitude.toFixed(6)}</Text>
+                  </View>
+                  {ci.photoUri && (
+                    <Image
+                      source={{ uri: ci.photoUri.startsWith('http') ? ci.photoUri : `${API.BASE_URL.replace('/api', '')}${ci.photoUri}` }}
+                      style={styles.checkInPhoto}
+                      resizeMode="cover"
+                    />
+                  )}
+                </View>
+              ))
+            )}
+          </>
+        )}
       </ScrollView>
-    </View>
-  );
-}
-
-function statusColor(s: DayEntry["status"]) {
-  if (s === "worked") return Colors.success;
-  if (s === "absent") return Colors.danger;
-  if (s === "leave") return Colors.warning;
-  return Colors.textMuted;
-}
-function statusStyle(s: DayEntry["status"]) {
-  return { backgroundColor: `${statusColor(s)}20` };
-}
-
-function Stat({ color, label, value }: { color: string; label: string; value: string }) {
-  return (
-    <View style={[styles.stat, { borderColor: `${color}40` }]}>
-      <Text style={[styles.statValue, { color }]}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.primary },
-  unauthorized: { flex: 1, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
-  unauthorizedText: { color: Colors.danger, fontSize: 16 },
-  header: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 12 },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 12,
+    paddingTop: Platform.OS === "ios" ? 60 : 40,
+    paddingBottom: 12,
+  },
   iconBtn: { padding: 6 },
   headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
-  headerSub: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
-  monthBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginHorizontal: 16, paddingVertical: 10, paddingHorizontal: 12, backgroundColor: Colors.surface, borderRadius: 12, borderWidth: 1, borderColor: Colors.border },
-  monthNav: { padding: 6 },
-  monthText: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
-  statRow: { flexDirection: "row", gap: 8, paddingHorizontal: 16, marginTop: 12 },
-  stat: { flex: 1, backgroundColor: Colors.surface, borderRadius: 12, paddingVertical: 10, alignItems: "center", borderWidth: 1 },
-  statValue: { fontSize: 18, fontWeight: "800" as const },
-  statLabel: { fontSize: 11, color: Colors.textMuted, marginTop: 2 },
-  summary: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 24, marginTop: 12 },
-  summaryText: { fontSize: 13, color: Colors.textMuted },
-  summaryValue: { fontWeight: "800" as const, color: Colors.text },
-  exportBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginHorizontal: 16, marginTop: 12, backgroundColor: Colors.success, paddingVertical: 12, borderRadius: 12 },
-  exportText: { color: "#fff", fontSize: 13, fontWeight: "700" as const },
-  list: { padding: 16, paddingBottom: 24, gap: 8 },
-  row: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, backgroundColor: Colors.surface, borderRadius: 12, borderWidth: 1, borderColor: Colors.border },
-  dateText: { fontSize: 13, fontWeight: "700" as const, color: Colors.text, width: 80 },
-  statusPill: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
-  statusPillText: { fontSize: 11, fontWeight: "700" as const },
-  detail: { fontSize: 12, color: Colors.text, fontWeight: "600" as const },
-  detailMuted: { fontSize: 11, color: Colors.textMuted, marginTop: 2 },
+  headerSubtitle: { fontSize: 13, color: Colors.textMuted, marginTop: 2 },
+  monthSelector: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 16,
+    marginHorizontal: 16,
+    marginBottom: 12,
+  },
+  monthBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  monthText: {
+    fontSize: 16,
+    fontWeight: "700" as const,
+    color: Colors.text,
+  },
+  scroll: { padding: 16, paddingBottom: 32 },
+  loadingContainer: { padding: 48, alignItems: "center" },
+  loadingText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
+  weekHeader: {
+    flexDirection: "row",
+    marginBottom: 8,
+  },
+  weekDay: {
+    width: "14.28%",
+    textAlign: "center",
+    fontSize: 12,
+    fontWeight: "600" as const,
+    color: Colors.textMuted,
+  },
+  daysGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
+  dayCell: {
+    width: "14.28%",
+    aspectRatio: 1,
+    padding: 4,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 2,
+  },
+  dayNumber: {
+    fontSize: 12,
+    fontWeight: "700" as const,
+    color: Colors.text,
+  },
+  dayTime: {
+    fontSize: 9,
+    color: Colors.textMuted,
+  },
+  legend: {
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 24,
+    marginTop: 24,
+    marginBottom: 24,
+  },
+  legendItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  legendText: {
+    fontSize: 12,
+    color: Colors.textMuted,
+  },
+  sectionTitle: {
+    fontSize: 14,
+    fontWeight: "700" as const,
+    color: Colors.textMuted,
+    textTransform: "uppercase" as const,
+    letterSpacing: 0.5,
+    marginBottom: 12,
+  },
+  emptyContainer: {
+    padding: 32,
+    alignItems: "center",
+  },
+  emptyText: {
+    color: Colors.textMuted,
+    marginTop: 12,
+    textAlign: "center",
+  },
+  detailCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  detailHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 8,
+  },
+  typeBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 20,
+  },
+  checkInBadge: {
+    backgroundColor: "rgba(16,185,129,0.15)",
+  },
+  checkOutBadge: {
+    backgroundColor: "rgba(239,68,68,0.15)",
+  },
+  typeText: {
+    fontSize: 11,
+    fontWeight: "700" as const,
+    color: Colors.text,
+  },
+  detailDate: {
+    fontSize: 12,
+    color: Colors.textMuted,
+    fontWeight: "600" as const,
+  },
+  detailInfo: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  detailLocation: {
+    fontSize: 12,
+    color: Colors.textMuted,
+  },
+  checkInPhoto: {
+    width: '100%',
+    height: 200,
+    borderRadius: 12,
+    marginTop: 12,
+  },
 });

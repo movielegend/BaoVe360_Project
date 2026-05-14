@@ -2,7 +2,7 @@ import Colors from "@/constants/colors";
 import { useRouter } from "expo-router";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImageManipulator from "expo-image-manipulator";
-import React, { useState, useRef, useCallback } from "react";
+import React, { useState, useRef } from "react";
 import {
   View,
   Text,
@@ -19,7 +19,11 @@ import {
 import { ChevronLeft, Camera, User, CreditCard, Phone, Lock, Shield } from "lucide-react-native";
 import { API } from "@/constants/api";
 
-type CaptureMode = "front" | "back" | null;
+type CaptureMode = "id-front" | "id-back" | "face" | null;
+
+const validatePhone = (p: string) => /^[0-9]{10}$/.test(p);
+const validateIdCard = (id: string) => /^[0-9]{12}$/.test(id);
+const validatePassword = (p: string) => p.length >= 6;
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -30,13 +34,14 @@ export default function RegisterScreen() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [idCardFront, setIdCardFront] = useState<string | null>(null);
   const [idCardBack, setIdCardBack] = useState<string | null>(null);
+  const [facePhoto, setFacePhoto] = useState<string | null>(null);
   const [captureMode, setCaptureMode] = useState<CaptureMode>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const cameraRef = useRef<CameraView>(null);
   const [permission, requestPermission] = useCameraPermissions();
 
-  const takePicture = useCallback(async () => {
+  const takePicture = async () => {
     if (!cameraRef.current) return;
     try {
       const photo = await cameraRef.current.takePictureAsync({ quality: 0.8 });
@@ -46,14 +51,15 @@ export default function RegisterScreen() {
           [{ resize: { width: 800 } }],
           { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
         );
-        if (captureMode === "front") setIdCardFront(compressed.uri);
-        else if (captureMode === "back") setIdCardBack(compressed.uri);
+        if (captureMode === "id-front") setIdCardFront(compressed.uri);
+        else if (captureMode === "id-back") setIdCardBack(compressed.uri);
+        else if (captureMode === "face") setFacePhoto(compressed.uri);
         setCaptureMode(null);
       }
     } catch {
       Alert.alert("Lỗi", "Không thể chụp ảnh.");
     }
-  }, [captureMode]);
+  };
 
   const openCamera = async (mode: CaptureMode) => {
     if (!permission?.granted) {
@@ -71,12 +77,28 @@ export default function RegisterScreen() {
       Alert.alert("Lỗi", "Vui lòng điền đầy đủ thông tin.");
       return;
     }
+    if (!validatePhone(phone.trim())) {
+      Alert.alert("Lỗi", "Số điện thoại phải có 10 số.");
+      return;
+    }
+    if (!validateIdCard(idCard.trim())) {
+      Alert.alert("Lỗi", "Số CCCD phải có 12 số.");
+      return;
+    }
+    if (!validatePassword(password)) {
+      Alert.alert("Lỗi", "Mật khẩu phải có ít nhất 6 ký tự.");
+      return;
+    }
     if (password !== confirmPassword) {
       Alert.alert("Lỗi", "Mật khẩu xác nhận không khớp.");
       return;
     }
     if (!idCardFront || !idCardBack) {
       Alert.alert("Lỗi", "Vui lòng chụp ảnh CCCD mặt trước và sau.");
+      return;
+    }
+    if (!facePhoto) {
+      Alert.alert("Lỗi", "Vui lòng chụp ảnh khuôn mặt để đăng ký.");
       return;
     }
     setIsLoading(true);
@@ -87,18 +109,25 @@ export default function RegisterScreen() {
       formData.append("password", password);
       formData.append("idCard", idCard.trim());
       
-      const frontFile = {
+      const idFrontFile = {
         uri: idCardFront,
-        name: "idCardFront.jpg",
+        name: `idCardFront_${Date.now()}.jpg`,
         type: "image/jpeg",
       } as any;
-      const backFile = {
+      const idBackFile = {
         uri: idCardBack,
-        name: "idCardBack.jpg",
+        name: `idCardBack_${Date.now()}.jpg`,
         type: "image/jpeg",
       } as any;
-      formData.append("idCardFront", frontFile);
-      formData.append("idCardBack", backFile);
+      const faceFile = {
+        uri: facePhoto,
+        name: `facePhoto_${Date.now()}.jpg`,
+        type: "image/jpeg",
+      } as any;
+      
+      formData.append("idCardFront", idFrontFile);
+      formData.append("idCardBack", idBackFile);
+      formData.append("facePhoto", faceFile);
 
       const response = await fetch(API.AUTH.REGISTER_WITH_IMAGES, {
         method: "POST",
@@ -120,28 +149,50 @@ export default function RegisterScreen() {
   };
 
   if (captureMode) {
+    const isFaceMode = captureMode === "face";
+    const modeTitle = captureMode === "face" 
+      ? "Chụp ảnh khuôn mặt" 
+      : captureMode === "id-front" 
+        ? "Chụp CCCD mặt trước" 
+        : "Chụp CCCD mặt sau";
+
     return (
       <View style={styles.cameraContainer}>
-        <CameraView style={styles.camera} ref={cameraRef} facing="back">
-          <View style={styles.cameraOverlay}>
-            <TouchableOpacity style={styles.backBtn} onPress={() => setCaptureMode(null)}>
-              <ChevronLeft size={28} color="#fff" />
-              <Text style={styles.backText}>Quay lại</Text>
-            </TouchableOpacity>
-            <Text style={styles.captureTitle}>
-              {captureMode === "front" ? "Chụp CCCD mặt trước" : "Chụp CCCD mặt sau"}
-            </Text>
+        <CameraView 
+          style={styles.camera} 
+          ref={cameraRef} 
+          facing={isFaceMode ? "front" : "back"}
+        />
+        <View style={styles.cameraOverlay}>
+          <TouchableOpacity style={styles.backBtn} onPress={() => setCaptureMode(null)}>
+            <ChevronLeft size={28} color="#fff" />
+            <Text style={styles.backText}>Quay lại</Text>
+          </TouchableOpacity>
+          <Text style={styles.captureTitle}>{modeTitle}</Text>
+          
+          {isFaceMode ? (
+            <View style={styles.faceFrame}>
+              <View style={styles.faceCornerTL} />
+              <View style={styles.faceCornerTR} />
+              <View style={styles.faceCornerBL} />
+              <View style={styles.faceCornerBR} />
+            </View>
+          ) : (
             <View style={styles.idFrame}>
               <View style={styles.idCornerTL} />
               <View style={styles.idCornerTR} />
               <View style={styles.idCornerBL} />
               <View style={styles.idCornerBR} />
             </View>
-            <TouchableOpacity style={styles.captureButton} onPress={takePicture}>
-              <View style={styles.captureInner} />
-            </TouchableOpacity>
-          </View>
-        </CameraView>
+          )}
+          
+          <Text style={styles.faceHint}>
+            {isFaceMode ? "Đặt khuôn mặt vào khung hình" : "Đặt CCCD vào khung hình"}
+          </Text>
+          <TouchableOpacity style={styles.captureButton} onPress={takePicture}>
+            <View style={styles.captureInner} />
+          </TouchableOpacity>
+        </View>
       </View>
     );
   }
@@ -175,7 +226,7 @@ export default function RegisterScreen() {
             />
           </View>
 
-          <Text style={styles.label}>Số điện thoại</Text>
+          <Text style={styles.label}>Số điện thoại (10 số)</Text>
           <View style={styles.inputRow}>
             <Phone size={18} color={Colors.textMuted} style={styles.inputIcon} />
             <TextInput
@@ -183,12 +234,13 @@ export default function RegisterScreen() {
               placeholder="Nhập số điện thoại"
               placeholderTextColor={Colors.textMuted}
               keyboardType="phone-pad"
+              maxLength={10}
               value={phone}
               onChangeText={setPhone}
             />
           </View>
 
-          <Text style={styles.label}>Số CCCD</Text>
+          <Text style={styles.label}>Số CCCD (12 số)</Text>
           <View style={styles.inputRow}>
             <CreditCard size={18} color={Colors.textMuted} style={styles.inputIcon} />
             <TextInput
@@ -196,12 +248,13 @@ export default function RegisterScreen() {
               placeholder="Nhập số CCCD"
               placeholderTextColor={Colors.textMuted}
               keyboardType="number-pad"
+              maxLength={12}
               value={idCard}
               onChangeText={setIdCard}
             />
           </View>
 
-          <Text style={styles.label}>Mật khẩu</Text>
+          <Text style={styles.label}>Mật khẩu (ít nhất 6 ký tự)</Text>
           <View style={styles.inputRow}>
             <Lock size={18} color={Colors.textMuted} style={styles.inputIcon} />
             <TextInput
@@ -229,7 +282,7 @@ export default function RegisterScreen() {
 
           <Text style={styles.label}>Ảnh CCCD</Text>
           <View style={styles.idCardRow}>
-            <TouchableOpacity style={styles.idCardBtn} onPress={() => openCamera("front")}>
+            <TouchableOpacity style={styles.idCardBtn} onPress={() => openCamera("id-front")}>
               {idCardFront ? (
                 <Image source={{ uri: idCardFront }} style={styles.idCardImage} />
               ) : (
@@ -239,7 +292,7 @@ export default function RegisterScreen() {
                 </>
               )}
             </TouchableOpacity>
-            <TouchableOpacity style={styles.idCardBtn} onPress={() => openCamera("back")}>
+            <TouchableOpacity style={styles.idCardBtn} onPress={() => openCamera("id-back")}>
               {idCardBack ? (
                 <Image source={{ uri: idCardBack }} style={styles.idCardImage} />
               ) : (
@@ -250,6 +303,19 @@ export default function RegisterScreen() {
               )}
             </TouchableOpacity>
           </View>
+
+          <Text style={styles.label}>Ảnh khuôn mặt</Text>
+          <TouchableOpacity style={styles.faceCardBtn} onPress={() => openCamera("face")}>
+            {facePhoto ? (
+              <Image source={{ uri: facePhoto }} style={styles.faceImage} />
+            ) : (
+              <>
+                <User size={48} color={Colors.secondary} />
+                <Text style={styles.faceCardText}>Chụp ảnh khuôn mặt</Text>
+                <Text style={styles.faceCardHint}>Dùng camera trước để chụp</Text>
+              </>
+            )}
+          </TouchableOpacity>
 
           <TouchableOpacity style={styles.button} onPress={handleRegister} disabled={isLoading}>
             {isLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Gửi đăng ký</Text>}
@@ -282,20 +348,30 @@ const styles = StyleSheet.create({
   idCardBtn: { flex: 1, height: 120, borderRadius: 14, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border, borderStyle: "dashed", alignItems: "center", justifyContent: "center", overflow: "hidden" },
   idCardText: { color: Colors.textMuted, fontSize: 13, marginTop: 6, fontWeight: "600" as const },
   idCardImage: { width: "100%", height: "100%", resizeMode: "cover" },
+  faceCardBtn: { height: 200, borderRadius: 14, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border, borderStyle: "dashed", alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  faceCardText: { color: Colors.textMuted, fontSize: 15, marginTop: 12, fontWeight: "600" as const },
+  faceCardHint: { color: Colors.textMuted, fontSize: 12, marginTop: 4 },
+  faceImage: { width: "100%", height: "100%", resizeMode: "cover" },
   button: { backgroundColor: Colors.secondary, borderRadius: 12, paddingVertical: 16, alignItems: "center", marginTop: 12 },
   buttonText: { color: "#fff", fontSize: 16, fontWeight: "700" as const },
   note: { color: Colors.textMuted, fontSize: 12, textAlign: "center", marginTop: 12, lineHeight: 18 },
   cameraContainer: { flex: 1, backgroundColor: "#000" },
   camera: { flex: 1 },
-  cameraOverlay: { flex: 1, justifyContent: "space-between", padding: 20, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 40, alignItems: "center" },
+  cameraOverlay: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, justifyContent: "space-between", padding: 20, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 40, alignItems: "center" },
   backBtn: { position: "absolute", top: Platform.OS === "ios" ? 60 : 40, left: 16, flexDirection: "row", alignItems: "center", gap: 4 },
   backText: { color: "#fff", fontSize: 14 },
   captureTitle: { color: "#fff", fontSize: 18, fontWeight: "700" as const, marginTop: 60 },
   idFrame: { width: 280, height: 180, position: "relative", marginTop: 40 },
+  faceFrame: { width: 240, height: 300, position: "relative", marginTop: 40 },
   idCornerTL: { position: "absolute", top: 0, left: 0, width: 30, height: 30, borderTopWidth: 3, borderLeftWidth: 3, borderColor: "#00C897" },
   idCornerTR: { position: "absolute", top: 0, right: 0, width: 30, height: 30, borderTopWidth: 3, borderRightWidth: 3, borderColor: "#00C897" },
   idCornerBL: { position: "absolute", bottom: 0, left: 0, width: 30, height: 30, borderBottomWidth: 3, borderLeftWidth: 3, borderColor: "#00C897" },
   idCornerBR: { position: "absolute", bottom: 0, right: 0, width: 30, height: 30, borderBottomWidth: 3, borderRightWidth: 3, borderColor: "#00C897" },
-  captureButton: { width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(255,255,255,0.3)", alignItems: "center", justifyContent: "center", borderWidth: 4, borderColor: "#fff", marginTop: 40 },
+  faceCornerTL: { position: "absolute", top: 0, left: 0, width: 40, height: 40, borderTopWidth: 4, borderLeftWidth: 4, borderColor: "#00C897" },
+  faceCornerTR: { position: "absolute", top: 0, right: 0, width: 40, height: 40, borderTopWidth: 4, borderRightWidth: 4, borderColor: "#00C897" },
+  faceCornerBL: { position: "absolute", bottom: 0, left: 0, width: 40, height: 40, borderBottomWidth: 4, borderLeftWidth: 4, borderColor: "#00C897" },
+  faceCornerBR: { position: "absolute", bottom: 0, right: 0, width: 40, height: 40, borderBottomWidth: 4, borderRightWidth: 4, borderColor: "#00C897" },
+  faceHint: { color: "#fff", fontSize: 14, marginTop: 20, fontWeight: "600" as const },
+  captureButton: { width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(255,255,255,0.3)", alignItems: "center", justifyContent: "center", borderWidth: 4, borderColor: "#fff", marginBottom: 20 },
   captureInner: { width: 56, height: 56, borderRadius: 28, backgroundColor: "#fff" },
 });

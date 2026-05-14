@@ -1,5 +1,6 @@
 import { AuthProvider } from "@/providers/AuthProvider";
 import { SharedDataProvider } from "@/providers/SharedDataProvider";
+import { NotificationProvider } from "@/providers/NotificationProvider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
@@ -31,10 +32,12 @@ export default function RootLayout() {
     <QueryClientProvider client={queryClient}>
       <SharedDataProvider>
         <AuthProvider>
-          <GestureHandlerRootView style={styles.gesture}>
-            <StatusBar style="light" />
-            <RootLayoutNav />
-          </GestureHandlerRootView>
+          <NotificationProvider>
+            <GestureHandlerRootView style={styles.gesture}>
+              <StatusBar style="light" />
+              <RootLayoutNav />
+            </GestureHandlerRootView>
+          </NotificationProvider>
         </AuthProvider>
       </SharedDataProvider>
     </QueryClientProvider>

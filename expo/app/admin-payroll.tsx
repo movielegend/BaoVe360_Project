@@ -1,218 +1,327 @@
 import Colors from "@/constants/colors";
-import { useAuth } from "@/providers/AuthProvider";
-import { useRouter } from "expo-router";
-import React, { useState } from "react";
+import { useRouter, useFocusEffect } from "expo-router";
+import React, { useState, useCallback } from "react";
+import { Platform } from "react-native";
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  Modal,
   Alert,
-  Platform,
+  ActivityIndicator,
 } from "react-native";
-import { ChevronLeft, Home, Wallet, Calculator, FileSpreadsheet, Clock, Moon, TrendingUp, TrendingDown, Users } from "lucide-react-native";
-import { File, Paths } from "expo-file-system";
-import * as Sharing from "expo-sharing";
+import {
+  ChevronLeft,
+  Home,
+  Wallet,
+  Calendar,
+  DollarSign,
+  Download,
+  FileText,
+  CheckCircle,
+} from "lucide-react-native";
+import { API } from "@/constants/api";
+import { useAuth } from "@/providers/AuthProvider";
 
-interface PayrollItem {
+interface EmployeePayroll {
   id: string;
-  userCode: string;
   name: string;
-  monthYear: string;
+  userCode: string;
   totalHours: number;
   normalHours: number;
   otHours: number;
-  nightHours: number;
   lateMinutes: number;
-  earlyMinutes: number;
   baseSalary: number;
   otSalary: number;
-  nightSalary: number;
-  allowance: number;
-  penalty: number;
+  bonus: number;
+  deduction: number;
   totalSalary: number;
-  status: string;
+  status: "pending" | "calculated" | "paid";
 }
 
-const MOCK_PAYROLL: PayrollItem[] = [
-  { id: "1", userCode: "NV001", name: "Nguyễn Văn An", monthYear: "04/2026", totalHours: 192, normalHours: 160, otHours: 24, nightHours: 8, lateMinutes: 15, earlyMinutes: 0, baseSalary: 4000000, otSalary: 900000, nightSalary: 260000, allowance: 200000, penalty: 0, totalSalary: 5280000, status: "confirmed" },
-  { id: "2", userCode: "NV002", name: "Trần Văn Bình", monthYear: "04/2026", totalHours: 176, normalHours: 160, otHours: 16, nightHours: 0, lateMinutes: 0, earlyMinutes: 10, baseSalary: 3200000, otSalary: 480000, nightSalary: 0, allowance: 0, penalty: 50000, totalSalary: 3630000, status: "confirmed" },
-  { id: "3", userCode: "NV003", name: "Lê Thị Cẩm", monthYear: "04/2026", totalHours: 200, normalHours: 160, otHours: 32, nightHours: 8, lateMinutes: 0, earlyMinutes: 0, baseSalary: 4000000, otSalary: 1200000, nightSalary: 260000, allowance: 800000, penalty: 0, totalSalary: 6260000, status: "confirmed" },
+// MOCK DATA - sau này nối API
+const MOCK_PAYROLL: EmployeePayroll[] = [
+  {
+    id: "1",
+    name: "Nguyễn Văn An",
+    userCode: "NV001",
+    totalHours: 192,
+    normalHours: 160,
+    otHours: 24,
+    lateMinutes: 15,
+    baseSalary: 4000000,
+    otSalary: 1200000,
+    bonus: 500000,
+    deduction: 100000,
+    totalSalary: 5600000,
+    status: "calculated",
+  },
+  {
+    id: "2",
+    name: "Trần Thị Bình",
+    userCode: "NV002",
+    totalHours: 176,
+    normalHours: 176,
+    otHours: 0,
+    lateMinutes: 0,
+    baseSalary: 4400000,
+    otSalary: 0,
+    bonus: 300000,
+    deduction: 0,
+    totalSalary: 4700000,
+    status: "pending",
+  },
 ];
 
 export default function AdminPayrollScreen() {
   const router = useRouter();
-  const { isAdmin, isLeader } = useAuth();
-  const [payroll] = useState(MOCK_PAYROLL);
+  const { user } = useAuth();
+  const [monthYear, setMonthYear] = useState(`${new Date().getMonth() + 1}/${new Date().getFullYear()}`);
+  const [selected, setSelected] = useState<EmployeePayroll | null>(null);
+  const [payrolls, setPayrolls] = useState<EmployeePayroll[]>([]);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [detailVisible, setDetailVisible] = useState(false);
 
-  if (!isAdmin && !isLeader) {
-    return (
-      <View style={styles.unauthorized}>
-        <Text style={styles.unauthorizedText}>Không có quyền truy cập</Text>
-      </View>
-    );
-  }
-
-  const totalPay = payroll.reduce((sum, p) => sum + p.totalSalary, 0);
-
-  const exportExcel = async () => {
+  const fetchPayrolls = useCallback(async () => {
     try {
-      if (Platform.OS === "web") {
-        const csv = buildCsv(payroll);
-        const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url; a.download = `bang-luong-${Date.now()}.csv`; a.click();
-        URL.revokeObjectURL(url);
-        Alert.alert("Xuất Excel", "Đã tải file CSV (mở bằng Excel).");
-        return;
-      }
-      const file = new File(Paths.cache, `bang-luong-${Date.now()}.csv`);
-      file.create({ overwrite: true });
-      file.write("\uFEFF" + buildCsv(payroll));
-      const can = await Sharing.isAvailableAsync();
-      if (can) {
-        await Sharing.shareAsync(file.uri, { mimeType: "text/csv", dialogTitle: "Bảng lương", UTI: "public.comma-separated-values-text" });
-      } else {
-        Alert.alert("Đã xuất", `File đã lưu tại: ${file.uri}`);
+      setIsLoading(true);
+      const response = await fetch(`${API.ADMIN.PAYROLL}?monthYear=${monthYear}`, {
+        headers: { "Authorization": `Bearer ${user?.token}` },
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setPayrolls(data.map((p: any) => ({
+          id: String(p.id),
+          name: p.fullName,
+          userCode: p.userCode,
+          totalHours: parseFloat(p.totalHours) || 0,
+          normalHours: parseFloat(p.normalHours) || 0,
+          otHours: parseFloat(p.otHours) || 0,
+          lateMinutes: parseInt(p.lateMinutes) || 0,
+          baseSalary: parseFloat(p.baseSalary) || 0,
+          otSalary: parseFloat(p.otSalary) || 0,
+          bonus: parseFloat(p.bonus) || 0,
+          deduction: parseFloat(p.deduction) || 0,
+          totalSalary: parseFloat(p.totalSalary) || 0,
+          status: p.status as "pending" | "calculated" | "paid",
+        })));
       }
     } catch (e) {
-      console.error("export excel", e);
-      Alert.alert("Lỗi", "Không thể xuất file. Vui lòng thử lại.");
+      console.error(e);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [monthYear, user?.token]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchPayrolls();
+    }, [fetchPayrolls])
+  );
+
+  const handleGenerate = async () => {
+    try {
+      setIsGenerating(true);
+      const response = await fetch(API.ADMIN.GENERATE_PAYROLL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${user?.token}`,
+        },
+        body: JSON.stringify({ monthYear }),
+      });
+      if (response.ok) {
+        Alert.alert("Thành công", "Đã tính lương cho tất cả nhân viên");
+        fetchPayrolls();
+      }
+    } catch (e) {
+      console.error(e);
+      Alert.alert("Lỗi", "Không thể tính lương");
+    } finally {
+      setIsGenerating(false);
     }
   };
 
-  function buildCsv(rows: PayrollItem[]) {
-    const header = ["Mã NV", "Họ tên", "Tháng", "Tổng giờ", "Giờ thường", "Tăng ca", "Ca đêm", "Đi trễ (phút)", "Về sớm (phút)", "Lương cơ bản", "Lương OT", "Lương ca đêm", "Phụ cấp", "Trừ phạt", "Tổng lương"];
-    const lines = [header.join(",")];
-    rows.forEach((r) => {
-      lines.push([r.userCode, `"${r.name}"`, r.monthYear, r.totalHours, r.normalHours, r.otHours, r.nightHours, r.lateMinutes, r.earlyMinutes, r.baseSalary, r.otSalary, r.nightSalary, r.allowance, r.penalty, r.totalSalary].join(","));
-    });
-    return lines.join("\n");
-  }
+  const handleMarkPaid = (id: string) => {
+    setPayrolls(payrolls.map(p => p.id === id ? { ...p, status: "paid" } : p));
+    if (selected?.id === id) setSelected({ ...selected, status: "paid" });
+    Alert.alert("Thành công", "Đã đánh dấu đã thanh toán");
+  };
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <ChevronLeft size={24} color={Colors.text} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Tính lương tự động</Text>
-        <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.backBtn}><Home size={22} color={Colors.text} /></TouchableOpacity>
-      </View>
-
-      <View style={styles.summaryCard}>
-        <View style={styles.summaryHeader}>
-          <Calculator size={20} color={Colors.secondary} />
-          <Text style={styles.summaryTitle}>Tổng quỹ lương tháng 04/2026</Text>
+        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color={Colors.text} /></TouchableOpacity>
+        <View>
+          <Text style={styles.headerTitle}>Bảng lương</Text>
+          <Text style={styles.headerSubtitle}>Tháng {monthYear}</Text>
         </View>
-        <Text style={styles.summaryAmount}>{totalPay.toLocaleString("vi-VN")} <Text style={styles.currency}>VNĐ</Text></Text>
-        <View style={styles.summaryRow}>
-          <Text style={styles.summaryLabel}>Nhân viên: {payroll.length}</Text>
-          <Text style={styles.summaryLabel}>Đã chốt: {payroll.filter(p => p.status === "confirmed").length}</Text>
+        <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}><Home size={22} color={Colors.text} /></TouchableOpacity>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <View style={styles.actionRow}>
+          <TouchableOpacity style={styles.generateBtn} onPress={handleGenerate} disabled={isGenerating}>
+            <Wallet size={18} color="#fff" />
+            <Text style={styles.generateText}>{isGenerating ? "Đang tính..." : "Tính lương tháng này"}</Text>
+          </TouchableOpacity>
         </View>
-      </View>
 
-      <View style={styles.actions}>
-        <TouchableOpacity style={styles.actionBtn} onPress={() => Alert.alert("Tính lương", "Hệ thống đã tự động chốt công và tính lương tháng này.")}>
-          <Calculator size={18} color="#fff" />
-          <Text style={styles.actionText}>Chốt công & Tính lương</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={[styles.actionBtn, { backgroundColor: Colors.success }]} onPress={exportExcel}>
-          <FileSpreadsheet size={18} color="#fff" />
-          <Text style={styles.actionText}>Xuất Excel</Text>
-        </TouchableOpacity>
-      </View>
-
-      <ScrollView contentContainerStyle={styles.list}>
-        {payroll.map((p) => (
-          <View key={p.id} style={styles.card}>
+        {isLoading ? (
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color={Colors.secondary} />
+            <Text style={styles.loadingText}>Đang tải dữ liệu...</Text>
+          </View>
+        ) : (
+          <>
+            <Text style={styles.sectionTitle}>Danh sách bảng lương</Text>
+            {payrolls.map((p) => (
+          <TouchableOpacity key={p.id} style={styles.card} onPress={() => { setSelected(p); setDetailVisible(true); }}>
             <View style={styles.cardHeader}>
-              <View style={styles.avatar}>
-                <Users size={18} color={Colors.secondary} />
-              </View>
-              <View style={{ flex: 1 }}>
+              <View>
                 <Text style={styles.name}>{p.name}</Text>
                 <Text style={styles.code}>{p.userCode}</Text>
               </View>
-              <Text style={styles.amount}>{p.totalSalary.toLocaleString("vi-VN")}đ</Text>
+              <View style={[styles.statusBadge,
+                p.status === "paid" ? styles.badgePaid :
+                p.status === "calculated" ? styles.badgeCalculated : styles.badgePending
+              ]}>
+                <Text style={styles.statusText}>
+                  {p.status === "paid" ? "Đã trả" : p.status === "calculated" ? "Đã tính" : "Chờ tính"}
+                </Text>
+              </View>
             </View>
-
-            <View style={styles.statsRow}>
-              <StatBox icon={Clock} label="Giờ thường" value={`${p.normalHours}h`} color={Colors.text} />
-              <StatBox icon={TrendingUp} label="Tăng ca" value={`${p.otHours}h`} color={Colors.accent} />
-              <StatBox icon={Moon} label="Ca đêm" value={`${p.nightHours}h`} color={Colors.warning} />
+            <View style={styles.salaryRow}>
+              <View style={styles.salaryItem}>
+                <DollarSign size={14} color={Colors.textMuted} />
+                <Text style={styles.salaryLabel}>Tổng giờ</Text>
+                <Text style={styles.salaryValue}>{p.totalHours}h</Text>
+              </View>
+              <View style={styles.salaryItem}>
+                <Text style={styles.totalLabel}>Tổng lương</Text>
+                <Text style={styles.totalValue}>{p.totalSalary.toLocaleString("vi-VN")}đ</Text>
+              </View>
             </View>
-
-            <View style={styles.calcBox}>
-              <CalcRow label="Lương cơ bản" value={p.baseSalary} />
-              <CalcRow label="Lương tăng ca (x1.5)" value={p.otSalary} />
-              <CalcRow label="Lương ca đêm (x1.3)" value={p.nightSalary} />
-              <CalcRow label="Phụ cấp" value={p.allowance} />
-              <CalcRow label="Trừ phạt" value={-p.penalty} negative />
-              <View style={styles.divider} />
-              <CalcRow label="Tổng lương" value={p.totalSalary} bold />
-            </View>
-          </View>
+          </TouchableOpacity>
         ))}
+          </>
+        )}
       </ScrollView>
+
+      <Modal visible={detailVisible} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Chi tiết lương</Text>
+              <TouchableOpacity onPress={() => setDetailVisible(false)}><ChevronLeft size={24} color={Colors.text} style={{ transform: [{ rotate: "180deg" }] }} /></TouchableOpacity>
+            </View>
+            {selected && (
+              <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+                <View style={styles.empInfo}>
+                  <Text style={styles.empName}>{selected.name}</Text>
+                  <Text style={styles.empCode}>{selected.userCode}</Text>
+                </View>
+
+                <View style={styles.detailSection}>
+                  <Text style={styles.detailTitle}>Giờ công</Text>
+                  <DetailRow label="Giờ thường" value={`${selected.normalHours}h`} />
+                  <DetailRow label="Giờ OT" value={`${selected.otHours}h`} />
+                  <DetailRow label="Đi muộn" value={`${selected.lateMinutes}phút`} />
+                </View>
+
+                <View style={styles.detailSection}>
+                  <Text style={styles.detailTitle}>Thành tiền</Text>
+                  <DetailRow label="Lương cơ bản" value={`${selected.baseSalary.toLocaleString("vi-VN")}đ`} />
+                  <DetailRow label="Lương OT" value={`${selected.otSalary.toLocaleString("vi-VN")}đ`} />
+                  <DetailRow label="Thưởng" value={`${selected.bonus.toLocaleString("vi-VN")}đ`} isGreen />
+                  <DetailRow label="Khấu trừ" value={`-${selected.deduction.toLocaleString("vi-VN")}đ`} isRed />
+                  <View style={styles.totalRow}>
+                    <Text style={styles.totalRowLabel}>Tổng cộng</Text>
+                    <Text style={styles.totalRowValue}>{selected.totalSalary.toLocaleString("vi-VN")}đ</Text>
+                  </View>
+                </View>
+
+                {selected.status !== "paid" && (
+                  <TouchableOpacity style={styles.payBtn} onPress={() => handleMarkPaid(selected.id)}>
+                    <CheckCircle size={18} color="#fff" />
+                    <Text style={styles.payText}>Đánh dấu đã thanh toán</Text>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity style={styles.exportBtn}>
+                  <FileText size={18} color={Colors.secondary} />
+                  <Text style={styles.exportText}>Xuất file Excel</Text>
+                </TouchableOpacity>
+              </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
-function StatBox({ icon: Icon, label, value, color }: { icon: any; label: string; value: string; color: string }) {
+function DetailRow({ label, value, isGreen, isRed }: { label: string; value: string; isGreen?: boolean; isRed?: boolean }) {
   return (
-    <View style={styles.statBox}>
-      <Icon size={14} color={color} />
-      <Text style={[styles.statValue, { color }]}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
-    </View>
-  );
-}
-
-function CalcRow({ label, value, negative, bold }: { label: string; value: number; negative?: boolean; bold?: boolean }) {
-  return (
-    <View style={styles.calcRow}>
-      <Text style={[styles.calcLabel, bold && { fontWeight: "700" as const, color: Colors.text }]}>{label}</Text>
-      <Text style={[styles.calcValue, negative && { color: Colors.danger }, bold && { fontWeight: "800" as const, color: Colors.secondary }]}>
-        {negative ? "-" : ""}{value.toLocaleString("vi-VN")}đ
-      </Text>
+    <View style={styles.detailRow}>
+      <Text style={styles.detailRowLabel}>{label}</Text>
+      <Text style={[
+        styles.detailRowValue,
+        isGreen && { color: Colors.success },
+        isRed && { color: Colors.danger }
+      ]}>{value}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.primary },
-  unauthorized: { flex: 1, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
-  unauthorizedText: { color: Colors.danger, fontSize: 16 },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 12 },
-  backBtn: { padding: 4 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 12 },
+  iconBtn: { padding: 6 },
   headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
-  summaryCard: { backgroundColor: Colors.surface, borderRadius: 16, marginHorizontal: 16, padding: 18, borderWidth: 1, borderColor: Colors.border, marginBottom: 12 },
-  summaryHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 },
-  summaryTitle: { fontSize: 14, fontWeight: "600" as const, color: Colors.textMuted },
-  summaryAmount: { fontSize: 28, fontWeight: "800" as const, color: Colors.secondary },
-  currency: { fontSize: 14, color: Colors.textMuted },
-  summaryRow: { flexDirection: "row", justifyContent: "space-between", marginTop: 8 },
-  summaryLabel: { fontSize: 12, color: Colors.textMuted },
-  actions: { flexDirection: "row", gap: 10, marginHorizontal: 16, marginBottom: 12 },
-  actionBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.secondary, paddingVertical: 14, borderRadius: 12 },
-  actionText: { color: "#fff", fontSize: 13, fontWeight: "700" as const },
-  list: { padding: 16, paddingBottom: 24 },
-  card: { backgroundColor: Colors.surface, borderRadius: 16, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: Colors.border },
-  cardHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 12 },
-  avatar: { width: 40, height: 40, borderRadius: 10, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
+  headerSubtitle: { fontSize: 13, color: Colors.textMuted, marginTop: 2 },
+  scroll: { padding: 16, paddingBottom: 32 },
+  loadingContainer: { padding: 48, alignItems: "center" },
+  loadingText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
+  actionRow: { marginBottom: 16 },
+  generateBtn: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: Colors.secondary, paddingVertical: 14, borderRadius: 12 },
+  generateText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
+  sectionTitle: { fontSize: 14, fontWeight: "700" as const, color: Colors.textMuted, textTransform: "uppercase" as const, letterSpacing: 0.5, marginBottom: 10 },
+  card: { backgroundColor: Colors.surface, borderRadius: 16, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
+  cardHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
   name: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
   code: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
-  amount: { fontSize: 15, fontWeight: "800" as const, color: Colors.secondary },
-  statsRow: { flexDirection: "row", gap: 8, marginBottom: 12 },
-  statBox: { flex: 1, backgroundColor: Colors.surfaceLight, borderRadius: 10, paddingVertical: 10, alignItems: "center" },
-  statValue: { fontSize: 14, fontWeight: "800" as const, marginTop: 4 },
-  statLabel: { fontSize: 10, color: Colors.textMuted, marginTop: 2 },
-  calcBox: { backgroundColor: Colors.surfaceLight, borderRadius: 12, padding: 12, gap: 8 },
-  calcRow: { flexDirection: "row", justifyContent: "space-between" },
-  calcLabel: { fontSize: 13, color: Colors.textMuted },
-  calcValue: { fontSize: 13, fontWeight: "700" as const, color: Colors.text },
-  divider: { height: 1, backgroundColor: Colors.border, marginVertical: 4 },
+  statusBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
+  badgePending: { backgroundColor: "rgba(107,114,128,0.15)" },
+  badgeCalculated: { backgroundColor: "rgba(0,200,151,0.15)" },
+  badgePaid: { backgroundColor: "rgba(16,185,129,0.2)" },
+  statusText: { fontSize: 11, fontWeight: "700" as const, color: Colors.text },
+  salaryRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  salaryItem: { flexDirection: "row", alignItems: "center", gap: 6 },
+  salaryLabel: { fontSize: 12, color: Colors.textMuted },
+  salaryValue: { fontSize: 12, fontWeight: "700" as const, color: Colors.text },
+  totalLabel: { fontSize: 12, fontWeight: "700" as const, color: Colors.secondary },
+  totalValue: { fontSize: 16, fontWeight: "800" as const, color: Colors.secondary },
+  modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" },
+  modalCard: { backgroundColor: Colors.primary, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "90%" },
+  modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  modalTitle: { fontSize: 16, fontWeight: "800" as const, color: Colors.text },
+  empInfo: { alignItems: "center", paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  empName: { fontSize: 16, fontWeight: "700" as const, color: Colors.text },
+  empCode: { fontSize: 13, color: Colors.textMuted, marginTop: 2 },
+  detailSection: { gap: 6 },
+  detailTitle: { fontSize: 13, fontWeight: "700" as const, color: Colors.text, marginBottom: 6, textTransform: "uppercase" as const, letterSpacing: 0.5 },
+  detailRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 4 },
+  detailRowLabel: { fontSize: 13, color: Colors.textMuted },
+  detailRowValue: { fontSize: 13, fontWeight: "700" as const, color: Colors.text },
+  totalRow: { flexDirection: "row", justifyContent: "space-between", paddingTop: 10, marginTop: 8, borderTopWidth: 1, borderTopColor: Colors.border },
+  totalRowLabel: { fontSize: 14, fontWeight: "700" as const, color: Colors.text },
+  totalRowValue: { fontSize: 18, fontWeight: "800" as const, color: Colors.secondary },
+  payBtn: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: Colors.success, paddingVertical: 14, borderRadius: 12, marginTop: 4 },
+  payText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
+  exportBtn: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,200,151,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingVertical: 14, borderRadius: 12, marginTop: 8 },
+  exportText: { color: Colors.secondary, fontSize: 14, fontWeight: "700" as const },
 });

@@ -35,7 +35,7 @@ const dbConfig = {
     trustServerCertificate: true,
   },
 };
-// Kiểm tra kết nối SQL Server
+
 sql.connect(dbConfig)
   .then(() => console.log("✅ Connected to SQL Server"))
   .catch(err => console.error("❌ SQL Connection Error:", err));
@@ -47,6 +47,30 @@ async function getPool() {
   }
   return pool;
 }
+
+  async function ensureTargetAssignmentsTable() {
+  const p = await getPool();
+  await p.request().query(`
+    IF OBJECT_ID('dbo.TargetAssignments', 'U') IS NULL
+    BEGIN
+      CREATE TABLE TargetAssignments (
+        id INT IDENTITY(1,1) PRIMARY KEY,
+        userId INT NOT NULL,
+        targetId INT NOT NULL,
+        status NVARCHAR(20) DEFAULT 'active',
+        assignedBy INT NULL,
+        assignedAt DATETIME2 DEFAULT GETDATE(),
+        revokedAt DATETIME2 NULL,
+        CONSTRAINT FK_TargetAssignments_User FOREIGN KEY (userId) REFERENCES Users(id),
+        CONSTRAINT FK_TargetAssignments_Target FOREIGN KEY (targetId) REFERENCES Targets(id)
+      );
+      CREATE INDEX IX_TargetAssignments_UserId_Status ON TargetAssignments(userId, status);
+      CREATE INDEX IX_TargetAssignments_TargetId_Status ON TargetAssignments(targetId, status);
+    END
+  `);
+}
+
+ensureTargetAssignmentsTable().catch((e) => console.error("ensureTargetAssignmentsTable:", e));
 
 function authMiddleware(req, res, next) {
   const auth = req.headers.authorization;
@@ -77,10 +101,10 @@ app.post('/api/auth/login', async (req, res) => {
     const result = await pool.request().input('phone', sql.NVarChar, phone)
       .query('SELECT * FROM Users WHERE phone = @phone AND isActive = 1');
     const user = result.recordset[0];
-    if (!user) return res.status(400).json({ error: 'S\u1ed1 \u0111i\u1ec7n tho\u1ea1i ho\u1eb7c m\u1eadt kh\u1ea9u kh\u00f4ng \u0111\u00fang' });
-    if (user.status !== 'approved') return res.status(400).json({ error: 'T\u00e0i kho\u1ea3n ch\u01b0a \u0111\u01b0\u1ee3c duy\u1ec7t' });
+    if (!user) return res.status(400).json({ error: 'Số điện thoại hoặc mật khẩu không đúng' });
+    if (user.status !== 'approved') return res.status(400).json({ error: 'Tài khoản chưa được duyệt' });
     const valid = await bcrypt.compare(password, user.passwordHash);
-    if (!valid) return res.status(400).json({ error: 'S\u1ed1 \u0111i\u1ec7n tho\u1ea1i ho\u1eb7c m\u1eadt kh\u1ea9u kh\u00f4ng \u0111\u00fang' });
+    if (!valid) return res.status(400).json({ error: 'Số điện thoại hoặc mật khẩu không đúng' });
     const token = jwt.sign({ id: user.id, role: user.role, phone: user.phone }, JWT_SECRET, { expiresIn: '7d' });
     res.json({
       token,
@@ -121,13 +145,32 @@ app.post('/api/auth/register', async (req, res) => {
   }
 });
 
-app.post('/api/auth/register-with-images', upload.fields([{ name: 'idCardFront' }, { name: 'idCardBack' }]), async (req, res) => {
+app.post('/api/auth/register-with-images', upload.fields([{ name: 'idCardFront' }, { name: 'idCardBack' }, { name: 'facePhoto' }]), async (req, res) => {
   try {
     const { fullName, phone, password, idCard } = req.body;
     const pool = await getPool();
+    
+    const checkUserResult = await pool.request()
+      .input('idCard', sql.NVarChar, idCard)
+      .query('SELECT id FROM Users WHERE idCard = @idCard');
+    
+    if (checkUserResult.recordset.length > 0) {
+      return res.status(400).json({ error: 'Số CCCD đã được đăng ký và sử dụng' });
+    }
+    
+    const checkPendingResult = await pool.request()
+      .input('idCard', sql.NVarChar, idCard)
+      .query('SELECT id FROM PendingRegistrations WHERE idCard = @idCard AND status = \'pending\'');
+    
+    if (checkPendingResult.recordset.length > 0) {
+      return res.status(400).json({ error: 'Số CCCD đã được đăng ký và đang chờ duyệt' });
+    }
+    
     const hash = await bcrypt.hash(password, 10);
     const front = req.files['idCardFront'] ? `/uploads/${req.files['idCardFront'][0].filename}` : null;
     const back = req.files['idCardBack'] ? `/uploads/${req.files['idCardBack'][0].filename}` : null;
+    const facePhoto = req.files['facePhoto'] ? `/uploads/${req.files['facePhoto'][0].filename}` : null;
+    
     await pool.request()
       .input('fullName', sql.NVarChar, fullName)
       .input('phone', sql.NVarChar, phone)
@@ -135,11 +178,18 @@ app.post('/api/auth/register-with-images', upload.fields([{ name: 'idCardFront' 
       .input('idCard', sql.NVarChar, idCard)
       .input('front', sql.NVarChar, front)
       .input('back', sql.NVarChar, back)
-      .query(`INSERT INTO PendingRegistrations (fullName, phone, idCard, passwordHash, idCardFrontImage, idCardBackImage, status) VALUES (@fullName, @phone, @idCard, @passwordHash, @front, @back, 'pending')`);
+      .input('facePhoto', sql.NVarChar, facePhoto)
+      .query(`INSERT INTO PendingRegistrations (fullName, phone, idCard, passwordHash, idCardFrontImage, idCardBackImage, facePhoto, status) 
+               VALUES (@fullName, @phone, @idCard, @passwordHash, @front, @back, @facePhoto, 'pending')`);
+    
     res.json({ message: 'Đăng ký thành công, vui lòng chờ admin duyệt' });
   } catch (e) {
     console.error(e);
-    res.status(500).json({ error: e.message });
+    if (e.message.includes('UNIQUE KEY') || e.message.includes('duplicate key')) {
+      res.status(400).json({ error: 'Số CCCD hoặc số điện thoại đã được đăng ký' });
+    } else {
+      res.status(500).json({ error: e.message });
+    }
   }
 });
 
@@ -200,9 +250,15 @@ app.post('/api/checkin', authMiddleware, async (req, res) => {
   try {
     const { targetId, shiftId, checkType, lat, lng, distanceMeters, photoUri, faceVerified } = req.body;
     const pool = await getPool();
+    let resolvedTargetId = targetId;
+    if (typeof targetId === 'string') {
+      const t = await pool.request().input('code', sql.NVarChar, targetId).query('SELECT id FROM Targets WHERE targetCode = @code');
+      resolvedTargetId = t.recordset[0]?.id;
+    }
+    if (!resolvedTargetId) return res.status(400).json({ error: 'Target not found' });
     await pool.request()
       .input('userId', sql.Int, req.user.id)
-      .input('targetId', sql.Int, targetId)
+      .input('targetId', sql.Int, resolvedTargetId)
       .input('shiftId', sql.Int, shiftId || null)
       .input('checkType', sql.NVarChar, checkType)
       .input('lat', sql.Decimal(10,7), lat)
@@ -237,9 +293,15 @@ app.post('/api/checkin/sync', authMiddleware, async (req, res) => {
     const { items } = req.body;
     const pool = await getPool();
     for (const item of items) {
+      let resolvedTargetId = item.targetId;
+      if (typeof item.targetId === 'string') {
+        const t = await pool.request().input('code', sql.NVarChar, item.targetId).query('SELECT id FROM Targets WHERE targetCode = @code');
+        resolvedTargetId = t.recordset[0]?.id;
+      }
+      if (!resolvedTargetId) continue;
       await pool.request()
         .input('userId', sql.Int, req.user.id)
-        .input('targetId', sql.Int, item.targetId)
+        .input('targetId', sql.Int, resolvedTargetId)
         .input('checkType', sql.NVarChar, item.type)
         .input('checkTime', sql.DateTime2, item.timestamp)
         .input('lat', sql.Decimal(10,7), item.lat)
@@ -257,44 +319,16 @@ app.post('/api/checkin/sync', authMiddleware, async (req, res) => {
   }
 });
 
-// ===================== TARGETS =====================
-app.get('/api/targets', authMiddleware, async (req, res) => {
-  try {
-    const pool = await getPool();
-    const result = await pool.request().query('SELECT * FROM Targets WHERE status = \'active\'');
-    res.json(result.recordset);
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ error: e.message });
-  }
-});
-
-app.post('/api/targets', authMiddleware, adminMiddleware, async (req, res) => {
-  try {
-    const { targetCode, name, address, latitude, longitude, radiusMeters, ratePerHour } = req.body;
-    const pool = await getPool();
-    await pool.request()
-      .input('code', sql.NVarChar, targetCode)
-      .input('name', sql.NVarChar, name)
-      .input('address', sql.NVarChar, address)
-      .input('lat', sql.Decimal(10,7), latitude)
-      .input('lng', sql.Decimal(10,7), longitude)
-      .input('radius', sql.Int, radiusMeters)
-      .input('rate', sql.Decimal(12,2), ratePerHour)
-      .query(`INSERT INTO Targets (targetCode, name, address, latitude, longitude, radiusMeters, ratePerHour) VALUES (@code, @name, @address, @lat, @lng, @radius, @rate)`);
-    res.json({ message: 'Tạo mục tiêu thành công' });
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ error: e.message });
-  }
-});
-
 // ===================== SHIFTS =====================
 app.get('/api/schedule', authMiddleware, async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request().input('userId', sql.Int, req.user.id)
-      .query(`SELECT s.*, t.name as targetName, t.address as targetAddress FROM Shifts s LEFT JOIN Targets t ON s.targetId = t.id WHERE s.userId = @userId ORDER BY s.shiftDate DESC`);
+      .query(`SELECT s.*, t.targetCode as targetCode, t.name as targetName, t.address as targetAddress, t.latitude as targetLat, t.longitude as targetLng, t.radiusMeters as targetRadius 
+              FROM Shifts s 
+              LEFT JOIN Targets t ON s.targetId = t.id 
+              WHERE s.userId = @userId 
+              ORDER BY s.shiftDate DESC`);
     res.json(result.recordset);
   } catch (e) {
     console.error(e);
@@ -325,7 +359,7 @@ app.get('/api/users', authMiddleware, adminMiddleware, async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
-      .query('SELECT id, userCode, fullName, phone, idCard, role, title, team, joinDate, allowanceCoefficient, status, isActive FROM Users ORDER BY createdAt DESC');
+      .query('SELECT id, userCode, fullName, phone, idCard, role, title, team, joinDate, allowanceCoefficient, status, isActive FROM Users WHERE isActive = 1 ORDER BY createdAt DESC');
     res.json(result.recordset);
   } catch (e) {
     console.error(e);
@@ -360,24 +394,21 @@ app.get('/api/equipment', authMiddleware, async (req, res) => {
 
 app.post('/api/equipment/report', authMiddleware, upload.single('photo'), async (req, res) => {
   try {
-    const { equipmentId, reportType, description } = req.body;
+    const { equipmentId, equipmentName, reportType, note } = req.body;
     const pool = await getPool();
-    const photo = req.file ? `/uploads/${req.file.filename}` : null;
+    const photoUri = req.file ? `/uploads/${req.file.filename}` : null;
+    
     await pool.request()
-      .input('equipmentId', sql.Int, equipmentId)
       .input('userId', sql.Int, req.user.id)
-      .input('type', sql.NVarChar, reportType)
-      .input('description', sql.NVarChar, description)
-      .input('photo', sql.NVarChar, photo)
-      .query(`INSERT INTO EquipmentReports (equipmentId, userId, reportType, description, photoUri) VALUES (@equipmentId, @userId, @type, @description, @photo)`);
-
-    await pool.request()
-      .input('title', sql.NVarChar, `Báo cáo ${reportType} thiết bị`)
-      .input('message', sql.NVarChar, `Thiết bị #${equipmentId} được báo ${reportType} bởi nhân viên`)
-      .input('type', sql.NVarChar, 'equipment_report')
-      .query(`INSERT INTO Notifications (title, message, type) VALUES (@title, @message, @type)`);
-
-    res.json({ message: 'Báo cáo thành công' });
+      .input('equipmentId', sql.NVarChar, equipmentId)
+      .input('equipmentName', sql.NVarChar, equipmentName)
+      .input('reportType', sql.NVarChar, reportType)
+      .input('note', sql.NVarChar, note || null)
+      .input('photoUri', sql.NVarChar, photoUri)
+      .query(`INSERT INTO EquipmentReport (userId, equipmentId, equipmentName, reportType, note, photoUri, status)
+               VALUES (@userId, @equipmentId, @equipmentName, @reportType, @note, @photoUri, 'pending')`);
+    
+    res.json({ message: 'Gửi báo cáo thành công' });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -494,10 +525,22 @@ app.post('/api/admin/pending-registrations/:id/approve', authMiddleware, adminMi
       .query("SELECT * FROM PendingRegistrations WHERE id = @id");
     const reg = regResult.recordset[0];
     if (!reg) return res.status(404).json({ error: 'Not found' });
+    
+    const checkUserResult = await pool.request()
+      .input('idCard', sql.NVarChar, reg.idCard)
+      .query('SELECT id FROM Users WHERE idCard = @idCard');
+    
+    if (checkUserResult.recordset.length > 0) {
+      await pool.request().input('id', sql.Int, req.params.id).input('adminId', sql.Int, req.user.id)
+        .query("UPDATE PendingRegistrations SET status = 'rejected', rejectionReason = 'CCCD đã được đăng ký', reviewedBy = @adminId, reviewedAt = GETDATE() WHERE id = @id");
+      return res.status(400).json({ error: 'Số CCCD đã được đăng ký trước đó' });
+    }
+    
     const codeResult = await pool.request().query("SELECT COUNT(*) as cnt FROM Users");
     const count = codeResult.recordset[0].cnt;
     const userCode = `NV${String(count + 1).padStart(3, '0')}`;
-    await pool.request()
+    
+    const userResult = await pool.request()
       .input('code', sql.NVarChar, userCode)
       .input('name', sql.NVarChar, reg.fullName)
       .input('phone', sql.NVarChar, reg.phone)
@@ -506,13 +549,29 @@ app.post('/api/admin/pending-registrations/:id/approve', authMiddleware, adminMi
       .input('front', sql.NVarChar, reg.idCardFrontImage)
       .input('back', sql.NVarChar, reg.idCardBackImage)
       .query(`INSERT INTO Users (userCode, fullName, phone, passwordHash, idCard, idCardFrontImage, idCardBackImage, role, title, status)
+              OUTPUT INSERTED.id
               VALUES (@code, @name, @phone, @hash, @idCard, @front, @back, 'employee', N'Nhân viên bảo vệ', 'approved')`);
+    
+    const newUserId = userResult.recordset[0].id;
+    
+    if (reg.facePhoto) {
+      await pool.request()
+        .input('userId', sql.Int, newUserId)
+        .input('photoUri', sql.NVarChar, reg.facePhoto)
+        .query(`INSERT INTO FaceData (userId, photoUri) VALUES (@userId, @photoUri)`);
+    }
+    
     await pool.request().input('id', sql.Int, req.params.id).input('adminId', sql.Int, req.user.id)
       .query("UPDATE PendingRegistrations SET status = 'approved', reviewedBy = @adminId, reviewedAt = GETDATE() WHERE id = @id");
+    
     res.json({ message: 'Duyệt tài khoản thành công' });
   } catch (e) {
     console.error(e);
-    res.status(500).json({ error: e.message });
+    if (e.message.includes('UNIQUE KEY') || e.message.includes('duplicate key')) {
+      res.status(400).json({ error: 'Số CCCD hoặc số điện thoại đã được đăng ký' });
+    } else {
+      res.status(500).json({ error: e.message });
+    }
   }
 });
 
@@ -599,6 +658,447 @@ app.get('/api/admin/dashboard', authMiddleware, adminMiddleware, async (req, res
       checkinsToday: checkinsToday.recordset[0].total,
       pendingRegistrations: pendingReqs.recordset[0].total,
     });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ===================== EQUIPMENT REPORTS =====================
+app.get('/api/admin/equipment-reports', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request().query(`
+      SELECT er.*, u.fullName as userName, u.phone as userPhone 
+      FROM EquipmentReport er 
+      JOIN Users u ON er.userId = u.id 
+      ORDER BY er.createdAt DESC
+    `);
+    res.json(result.recordset);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/admin/equipment-reports/:id/approve', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .input('adminId', sql.Int, req.user.id)
+      .query(`UPDATE EquipmentReport SET status = 'approved', reviewedBy = @adminId, reviewedAt = GETDATE() WHERE id = @id`);
+    res.json({ message: 'Duyệt báo cáo thành công' });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ===================== USER MANAGEMENT =====================
+app.delete('/api/users/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    
+    await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('DELETE FROM FaceData WHERE userId = @id');
+    
+    await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('DELETE FROM Users WHERE id = @id');
+    
+    res.json({ message: 'Xóa tài khoản thành công' });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.put('/api/users/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const { fullName, phone, idCard, role, title, team, joinDate } = req.body;
+    const pool = await getPool();
+    
+    await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .input('fullName', sql.NVarChar, fullName)
+      .input('phone', sql.NVarChar, phone)
+      .input('idCard', sql.NVarChar, idCard)
+      .input('role', sql.NVarChar, role)
+      .input('title', sql.NVarChar, title)
+      .input('team', sql.NVarChar, team || null)
+      .input('joinDate', sql.NVarChar, joinDate)
+      .query(`UPDATE Users 
+               SET fullName = ISNULL(@fullName, fullName), 
+                   phone = ISNULL(@phone, phone), 
+                   idCard = ISNULL(@idCard, idCard), 
+                   role = ISNULL(@role, role), 
+                   title = ISNULL(@title, title), 
+                   team = ISNULL(@team, team),
+                   joinDate = ISNULL(@joinDate, joinDate)
+               WHERE id = @id`);
+    
+    res.json({ message: 'Cập nhật thông tin nhân viên thành công' });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/checkin/history/:userId', authMiddleware, async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const { monthYear } = req.query;
+    const pool = await getPool();
+    
+    let query = `SELECT * FROM CheckIns WHERE userId = @userId`;
+    const request = pool.request().input('userId', sql.Int, userId);
+    
+    if (monthYear) {
+      const parts = (monthYear + '').split('/');
+      const month = parts[0];
+      const year = parts[1];
+      const startDate = `${year}-${month}-01`;
+      const daysInMonth = new Date(parseInt(year), parseInt(month), 0).getDate();
+      const endDate = `${year}-${month}-${daysInMonth}`;
+      query += ` AND checkTime >= @start AND checkTime <= @end`;
+      request.input('start', sql.DateTime2, startDate);
+      request.input('end', sql.DateTime2, endDate + ' 23:59:59');
+    }
+    
+    query += ` ORDER BY checkTime DESC`;
+    const result = await request.query(query);
+    
+    res.json(result.recordset);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ===================== ADMIN SHIFTS =====================
+app.get('/api/admin/shifts', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { date, targetId } = req.query;
+    let query = `SELECT s.*, u.fullName, u.userCode, t.name as targetName 
+                 FROM Shifts s 
+                 LEFT JOIN Users u ON s.userId = u.id 
+                 LEFT JOIN Targets t ON s.targetId = t.id 
+                 WHERE 1=1`;
+    const request = pool.request();
+    
+    if (date) {
+      query += ` AND s.shiftDate = @date`;
+      request.input('date', sql.Date, date);
+    }
+    if (targetId) {
+      query += ` AND s.targetId = @targetId`;
+      request.input('targetId', sql.Int, targetId);
+    }
+    
+    query += ` ORDER BY s.shiftDate DESC, s.startTime`;
+    const result = await request.query(query);
+    res.json(result.recordset);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/admin/shifts', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const { name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate } = req.body;
+    const pool = await getPool();
+    const codeResult = await pool.request().query("SELECT COUNT(*) as cnt FROM Shifts");
+    const count = codeResult.recordset[0].cnt;
+    const shiftCode = `CA${String(count + 1).padStart(3, '0')}`;
+    
+    await pool.request()
+      .input('code', sql.NVarChar, shiftCode)
+      .input('name', sql.NVarChar, name)
+      .input('startTime', sql.Time, startTime)
+      .input('endTime', sql.Time, endTime)
+      .input('isNight', sql.Bit, isNightShift || 0)
+      .input('isOT', sql.Bit, isOvertime || 0)
+      .input('targetId', sql.Int, targetId || null)
+      .input('userId', sql.Int, userId || null)
+      .input('shiftDate', sql.Date, shiftDate)
+      .query(`INSERT INTO Shifts (shiftCode, name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, status)
+               VALUES (@code, @name, @startTime, @endTime, @isNight, @isOT, @targetId, @userId, @shiftDate, 'scheduled')`);
+    
+    if (userId) {
+      await pool.request()
+        .input('title', sql.NVarChar, 'Ca làm mới')
+        .input('msg', sql.NVarChar, `Bạn được phân ca ${name} vào ngày ${shiftDate}`)
+        .input('type', sql.NVarChar, 'shift')
+        .input('userId', sql.Int, userId)
+        .query(`INSERT INTO Notifications (title, message, type, userId) VALUES (@title, @msg, @type, @userId)`);
+    }
+    
+    res.json({ message: 'Tạo ca làm thành công' });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.put('/api/admin/shifts/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const { name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, status } = req.body;
+    const pool = await getPool();
+    await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .input('name', sql.NVarChar, name || null)
+      .input('startTime', sql.Time, startTime || null)
+      .input('endTime', sql.Time, endTime || null)
+      .input('isNight', sql.Bit, isNightShift !== undefined ? isNightShift : null)
+      .input('isOT', sql.Bit, isOvertime !== undefined ? isOvertime : null)
+      .input('targetId', sql.Int, targetId || null)
+      .input('userId', sql.Int, userId || null)
+      .input('shiftDate', sql.Date, shiftDate || null)
+      .input('status', sql.NVarChar, status || null)
+      .query(`UPDATE Shifts 
+               SET name = ISNULL(@name, name), 
+                   startTime = ISNULL(@startTime, startTime), 
+                   endTime = ISNULL(@endTime, endTime), 
+                   isNightShift = ISNULL(@isNight, isNightShift), 
+                   isOvertime = ISNULL(@isOT, isOvertime), 
+                   targetId = ISNULL(@targetId, targetId), 
+                   userId = ISNULL(@userId, userId), 
+                   shiftDate = ISNULL(@shiftDate, shiftDate), 
+                   status = ISNULL(@status, status)
+               WHERE id = @id`);
+    res.json({ message: 'Cập nhật ca làm thành công' });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete('/api/admin/shifts/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    await pool.request().input('id', sql.Int, req.params.id).query('DELETE FROM Shifts WHERE id = @id');
+    res.json({ message: 'Xóa ca làm thành công' });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ===================== TARGETS CRUD (CHỈ CÓ 1 BỘ!) =====================
+app.get('/api/targets', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request().query('SELECT * FROM Targets WHERE status = \'active\' ORDER BY id ASC');
+    const targets = result.recordset.map((t) => ({
+      id: t.targetCode,
+      name: t.name,
+      address: t.address || `${t.latitude}, ${t.longitude}`,
+      lat: parseFloat(t.latitude),
+      lng: parseFloat(t.longitude),
+      radius: t.radiusMeters || 50,
+      ratePerHour: parseFloat(t.ratePerHour),
+    }));
+    console.log("📊 Trả về targets:", targets);
+    res.json(targets);
+  } catch (e) {
+    console.error("❌ Lỗi get targets:", e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/targets', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const { name, address, latitude, longitude, radiusMeters, ratePerHour } = req.body;
+    const pool = await getPool();
+    
+    const codeResult = await pool.request().query("SELECT ISNULL(MAX(id), 0) as maxId FROM Targets");
+    const maxId = codeResult.recordset[0].maxId;
+    const targetCode = `MT${String(maxId + 1).padStart(3, '0')}`;
+    
+    const validLat = (typeof latitude === 'string' ? parseFloat(latitude) : latitude) ?? 21.0285;
+    const validLng = (typeof longitude === 'string' ? parseFloat(longitude) : longitude) ?? 105.8542;
+    const validRadius = (typeof radiusMeters === 'string' ? parseInt(radiusMeters, 10) : radiusMeters) ?? 50;
+    const validRate = (typeof ratePerHour === 'string' ? parseFloat(ratePerHour) : ratePerHour) ?? 25000;
+    
+    console.log("📝 Đang insert target:", { targetCode, name, address, validLat, validLng, validRadius, validRate });
+    
+    await pool.request()
+      .input('code', sql.NVarChar, targetCode)
+      .input('name', sql.NVarChar, name)
+      .input('address', sql.NVarChar, address || null)
+      .input('lat', sql.Decimal(10,7), validLat)
+      .input('lng', sql.Decimal(10,7), validLng)
+      .input('radius', sql.Int, validRadius)
+      .input('rate', sql.Decimal(12,2), validRate)
+      .query(`INSERT INTO Targets (targetCode, name, address, latitude, longitude, radiusMeters, ratePerHour, status)
+               VALUES (@code, @name, @address, @lat, @lng, @radius, @rate, 'active')`);
+    
+    console.log("✅ Insert target thành công!");
+    res.json({ message: 'Tạo mục tiêu thành công', targetCode });
+  } catch (e) {
+    console.error("❌ Lỗi insert target:", e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.put('/api/targets/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const { name, address, latitude, longitude, radiusMeters, ratePerHour } = req.body;
+    const pool = await getPool();
+    
+    const findResult = await pool.request()
+      .input('code', sql.NVarChar, req.params.id)
+      .query('SELECT id FROM Targets WHERE targetCode = @code');
+    
+    const targetId = findResult.recordset[0]?.id;
+    if (!targetId) {
+      return res.status(404).json({ error: 'Không tìm thấy mục tiêu' });
+    }
+    
+    await pool.request()
+      .input('id', sql.Int, targetId)
+      .input('name', sql.NVarChar, name || null)
+      .input('address', sql.NVarChar, address || null)
+      .input('lat', sql.Decimal(10,7), latitude ? parseFloat(latitude) : null)
+      .input('lng', sql.Decimal(10,7), longitude ? parseFloat(longitude) : null)
+      .input('radius', sql.Int, radiusMeters ? parseInt(radiusMeters) : null)
+      .input('rate', sql.Decimal(12,2), ratePerHour ? parseFloat(ratePerHour) : null)
+      .query(`UPDATE Targets 
+               SET name = ISNULL(@name, name), 
+                   address = ISNULL(@address, address), 
+                   latitude = ISNULL(@lat, latitude), 
+                   longitude = ISNULL(@lng, longitude), 
+                   radiusMeters = ISNULL(@radius, radiusMeters), 
+                   ratePerHour = ISNULL(@rate, ratePerHour)
+               WHERE id = @id`);
+    
+    res.json({ message: 'Cập nhật mục tiêu thành công' });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete('/api/targets/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const findResult = await pool.request()
+      .input('code', sql.NVarChar, req.params.id)
+      .query('SELECT id FROM Targets WHERE targetCode = @code');
+    
+    const targetId = findResult.recordset[0]?.id;
+    if (!targetId) {
+      return res.status(404).json({ error: 'Không tìm thấy mục tiêu' });
+    }
+    
+    await pool.request().input('targetId', sql.Int, targetId).query('DELETE FROM TargetAssignments WHERE targetId = @targetId');
+    await pool.request().input('targetId', sql.Int, targetId).query('DELETE FROM Shifts WHERE targetId = @targetId');
+    await pool.request().input('targetId', sql.Int, targetId).query('DELETE FROM CheckIns WHERE targetId = @targetId');
+    await pool.request().input('id', sql.Int, targetId).query('DELETE FROM Targets WHERE id = @id');
+    
+    res.json({ message: 'Xóa mục tiêu thành công', deleted: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/assignments', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request().query(`
+      SELECT a.userId, t.targetCode
+      FROM TargetAssignments a
+      JOIN Targets t ON a.targetId = t.id
+      WHERE a.status = 'active'
+    `);
+    const assignments = {};
+    for (const row of result.recordset) {
+      assignments[String(row.userId)] = row.targetCode;
+    }
+    res.json({ assignments });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/assignments/me', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request().input('userId', sql.Int, req.user.id).query(`
+      SELECT TOP 1 t.targetCode, t.name, t.address, t.latitude, t.longitude, t.radiusMeters, t.ratePerHour
+      FROM TargetAssignments a
+      JOIN Targets t ON a.targetId = t.id
+      WHERE a.userId = @userId AND a.status = 'active'
+      ORDER BY a.assignedAt DESC
+    `);
+    const row = result.recordset[0];
+    if (!row) return res.json({ assignedTargetId: null });
+    res.json({
+      assignedTargetId: row.targetCode,
+      target: {
+        id: row.targetCode,
+        name: row.name,
+        address: row.address || `${row.latitude}, ${row.longitude}`,
+        lat: parseFloat(row.latitude),
+        lng: parseFloat(row.longitude),
+        radius: row.radiusMeters || 50,
+        ratePerHour: parseFloat(row.ratePerHour),
+      },
+    });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/assignments', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const { userId, targetId } = req.body;
+    if (!userId || !targetId) return res.status(400).json({ error: 'Missing userId or targetId' });
+    const pool = await getPool();
+    const targetResult = await pool.request()
+      .input('code', sql.NVarChar, targetId)
+      .query('SELECT id, name, address, latitude, longitude, radiusMeters FROM Targets WHERE targetCode = @code');
+    const target = targetResult.recordset[0];
+    if (!target) return res.status(404).json({ error: 'Target not found' });
+    
+    await pool.request()
+      .input('userId', sql.Int, userId)
+      .query("UPDATE TargetAssignments SET status = 'inactive', revokedAt = GETDATE() WHERE userId = @userId AND status = 'active'");
+    
+    await pool.request()
+      .input('userId', sql.Int, userId)
+      .input('targetId', sql.Int, target.id)
+      .input('assignedBy', sql.Int, req.user.id)
+      .query("INSERT INTO TargetAssignments (userId, targetId, status, assignedBy) VALUES (@userId, @targetId, 'active', @assignedBy)");
+    
+    await pool.request()
+      .input('title', sql.NVarChar, 'Bạn được điều động đến mục tiêu mới')
+      .input('msg', sql.NVarChar, `${target.name} · ${target.address || ''}\nTọa độ: ${parseFloat(target.latitude).toFixed(6)}, ${parseFloat(target.longitude).toFixed(6)} · bán kính ${target.radiusMeters || 50}m`)
+      .input('type', sql.NVarChar, 'dispatch')
+      .input('userId', sql.Int, userId)
+      .query('INSERT INTO Notifications (title, message, type, userId) VALUES (@title, @msg, @type, @userId)');
+    
+    res.json({ message: 'Điều động thành công', assignedTargetId: targetId });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/assignments/:userId/revoke', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    await pool.request()
+      .input('userId', sql.Int, req.params.userId)
+      .query("UPDATE TargetAssignments SET status = 'inactive', revokedAt = GETDATE() WHERE userId = @userId AND status = 'active'");
+    res.json({ message: 'Hủy điều động thành công' });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });

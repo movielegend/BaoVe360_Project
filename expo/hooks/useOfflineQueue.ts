@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { API } from "@/constants/api";
+import { useAuth } from "@/providers/AuthProvider";
 
 export interface OfflineCheckIn {
   id: string;
@@ -18,6 +20,7 @@ const STORAGE_KEY = "@offline_queue";
 export function useOfflineQueue() {
   const [queue, setQueue] = useState<OfflineCheckIn[]>([]);
   const [isSyncing, setIsSyncing] = useState(false);
+  const { user } = useAuth();
 
   useEffect(() => {
     loadQueue();
@@ -47,19 +50,35 @@ export function useOfflineQueue() {
   }, [queue]);
 
   const syncQueue = useCallback(async () => {
-    if (queue.length === 0 || isSyncing) return;
+    if (queue.length === 0 || isSyncing || !user?.token) return;
     setIsSyncing(true);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      const updated = queue.map((item) => ({ ...item, synced: true }));
-      setQueue(updated);
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      const unsynced = queue.filter(item => !item.synced);
+      if (unsynced.length === 0) {
+        setIsSyncing(false);
+        return;
+      }
+
+      const response = await fetch(API.CHECK_IN.OFFLINE_SYNC, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({ items: unsynced }),
+      });
+
+      if (response.ok) {
+        const updated = queue.map(item => ({ ...item, synced: true }));
+        setQueue(updated);
+        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      }
     } catch (e) {
       console.error("Sync failed", e);
     } finally {
       setIsSyncing(false);
     }
-  }, [queue, isSyncing]);
+  }, [queue, isSyncing, user?.token]);
 
   const clearSynced = useCallback(async () => {
     const unsynced = queue.filter((item) => !item.synced);

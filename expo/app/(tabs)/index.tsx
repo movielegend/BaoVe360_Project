@@ -2,8 +2,7 @@ import Colors from "@/constants/colors";
 import { useGeofencing } from "@/hooks/useGeofencing";
 import { useOfflineQueue } from "@/hooks/useOfflineQueue";
 import { useAuth } from "@/providers/AuthProvider";
-import { useSharedData } from "@/providers/SharedDataProvider";
-import { Redirect } from "expo-router";
+import { Redirect, useFocusEffect } from "expo-router";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImageManipulator from "expo-image-manipulator";
 import { LinearGradient } from "expo-linear-gradient";
@@ -32,23 +31,111 @@ import {
   Fingerprint,
   Bell,
 } from "lucide-react-native";
+import { API, TARGETS } from "@/constants/api";
 
 type CheckMode = "none" | "camera" | "face-verify" | "preview" | "success";
 
 export default function CheckInScreenWrapper() {
-  const { isAdmin, isLeader } = useAuth();
-  if (isAdmin || isLeader) return <Redirect href="/(tabs)/admin-home" />;
+  const { isAdmin } = useAuth();
+  if (isAdmin) return <Redirect href="/(tabs)/admin-home" />;
   return <CheckInScreen />;
 }
 
 function CheckInScreen() {
   const { user } = useAuth();
-  const { targets } = useSharedData();
-  const assignedTarget = targets.find((t) => t.id === user?.id) ?? targets[0];
+
+const [targets, setTargets] = useState<any[]>([]);
+const [isLoadingTargets, setIsLoadingTargets] = useState(true);
+
+const [assignedTargetId, setAssignedTargetId] = useState<string | null>(null);
+const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
+const [shifts, setShifts] = useState<any[]>([]);
+const [isLoadingShifts, setIsLoadingShifts] = useState(true);
+
+  // Lấy Targets từ API và mục tiêu được điều động từ server
+  const fetchData = async () => {
+  if (!user?.token) return;
+  try {
+    setIsLoadingTargets(true);
+
+    const targetsRes = await fetch(API.TARGETS.LIST, {
+      headers: { Authorization: `Bearer ${user.token}` },
+    });
+
+    let fetchedTargets: any[] = [];
+    if (targetsRes.ok) {
+      fetchedTargets = await targetsRes.json();
+      setTargets(fetchedTargets);
+    }
+
+    const assignRes = await fetch(API.ASSIGNMENTS.ME, {
+      headers: { Authorization: `Bearer ${user.token}` },
+    });
+
+    if (assignRes.ok) {
+      const a = await assignRes.json();
+      const tid = a?.assignedTargetId ?? null;
+      setAssignedTargetId(tid);
+
+      if (tid) {
+        setSelectedTargetId(tid);
+      } else if (fetchedTargets.length > 0) {
+        setSelectedTargetId(fetchedTargets[0].id);
+      }
+    } else {
+      setAssignedTargetId(null);
+      if (fetchedTargets.length > 0) setSelectedTargetId(fetchedTargets[0].id);
+    }
+  } catch (e) {
+    console.error("fetchData error:", e);
+  } finally {
+    setIsLoadingTargets(false);
+  }
+};
+
+  // Lấy Shifts (ca làm) của nhân viên từ API
+  const fetchShifts = async () => {
+    if (!user?.token) return;
+    try {
+      setIsLoadingShifts(true);
+      const response = await fetch(API.SCHEDULE.LIST, {
+        headers: { "Authorization": `Bearer ${user.token}` },
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setShifts(data);
+      }
+    } catch (e) {
+      console.error("Lỗi lấy shifts:", e);
+    } finally {
+      setIsLoadingShifts(false);
+    }
+  };
+
+  // Gọi fetch khi màn hình mở và khi focus lại
+  useFocusEffect(
+    useCallback(() => {
+      fetchData();
+      fetchShifts();
+      
+      // Polling mỗi 5 giây để đồng bộ dữ liệu
+      const intervalId = setInterval(() => {
+        fetchData();
+        fetchShifts();
+      }, 5000);
+      
+      return () => {
+        clearInterval(intervalId);
+      };
+    }, [user?.token])
+  );
+  const selectedTarget = selectedTargetId ? targets.find((t) => t.id === selectedTargetId) : targets[0];
+  const assignedTarget = assignedTargetId ? targets.find((t) => t.id === assignedTargetId) : null;
+
   const { currentLocation, distance, isInside, isLoading: geoLoading, error: geoError, checkLocation } = useGeofencing({
-    lat: assignedTarget?.lat ?? 0,
-    lng: assignedTarget?.lng ?? 0,
-    radius: assignedTarget?.radius ?? 50,
+    lat: selectedTarget?.lat ?? 0,
+    lng: selectedTarget?.lng ?? 0,
+    radius: selectedTarget?.radius ?? 50,
   });
   const { addToQueue, pendingCount, syncQueue, isSyncing } = useOfflineQueue();
   const [permission, requestPermission] = useCameraPermissions();
@@ -75,15 +162,14 @@ function CheckInScreen() {
     }
   }, [faceVerifyLoading, pulseAnim]);
 
-  /** When outside the radius, alert with sound (debounced 30s) */
   useEffect(() => {
-    if (geoLoading || isInside || distance == null || !assignedTarget) return;
+    if (geoLoading || isInside || distance == null || !selectedTarget) return;
     const now = Date.now();
     if (now - lastOutsideAlertRef.current < 30000) return;
     lastOutsideAlertRef.current = now;
     alertHaptic().catch(() => {});
     notify({ title: "Bạn đang ở ngoài vùng chấm công", message: `Cách mục tiêu ${distance}m` }).catch(() => {});
-  }, [isInside, distance, geoLoading, assignedTarget]);
+  }, [isInside, distance, geoLoading, selectedTarget]);
 
   const takePicture = useCallback(async () => {
     if (!cameraRef.current) return;
@@ -113,16 +199,17 @@ function CheckInScreen() {
   }, []);
 
   const startCheckIn = async (type: "checkin" | "checkout") => {
-    if (!assignedTarget) {
-      Alert.alert("Chưa được điều động", "Hiện bạn chưa được Admin điều động đến mục tiêu nào. Vui lòng chờ thông báo.");
+    if (!selectedTargetId || !selectedTarget) return;
+    if (assignedTargetId && selectedTargetId !== assignedTargetId) {
+      Alert.alert("Không thể chấm công", `Bạn chỉ được chấm công tại vị trí được điều động: ${assignedTarget?.name ?? assignedTargetId}.`);
       return;
     }
     if (!isInside) {
       alertHaptic().catch(() => {});
-      notify({ title: "Ngoài vị trí", message: `Cách mục tiêu ${distance}m` }).catch(() => {});
+      notify({ title: "Ngoài vùng chấm công", message: `Cách mục tiêu ${distance}m` }).catch(() => {});
       Alert.alert(
         "Không hợp lệ - Ngoài vùng chấm công",
-        `Bạn đang ở ngoài vị trí cho phép.\nCách ${assignedTarget.name} ${distance ?? "?"}m. Vui lòng đến trong bán kính ${assignedTarget.radius}m.`
+        `Bạn đang ở ngoài vị trí cho phép.\nCách ${selectedTarget.name} ${distance ?? "?"}m. Vui lòng đến trong bán kính ${selectedTarget.radius}m.`
       );
       return;
     }
@@ -138,21 +225,57 @@ function CheckInScreen() {
   };
 
   const confirmCheckIn = async () => {
-    if (!capturedPhoto || !currentLocation || !faceVerified || !assignedTarget) {
+    if (!capturedPhoto || !currentLocation || !faceVerified || !selectedTarget) {
       Alert.alert("Lỗi", "Xác thực khuôn mặt không thành công. Vui lòng thử lại.");
       return;
     }
+
     const item = {
       type: pendingCheckType,
       timestamp: new Date().toISOString(),
       lat: currentLocation.latitude,
       lng: currentLocation.longitude,
       photoUri: capturedPhoto,
-      targetId: assignedTarget.id,
-      targetName: assignedTarget.name,
+      targetId: selectedTarget.id,
+      targetName: selectedTarget.name,
     };
+
+    try {
+      // Try to send to API first if online
+      const response = await fetch(API.CHECK_IN.CREATE, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${user?.token}`,
+        },
+        body: JSON.stringify({
+          targetId: selectedTarget.id,
+          checkType: pendingCheckType,
+          lat: currentLocation.latitude,
+          lng: currentLocation.longitude,
+          distanceMeters: distance || 0,
+          photoUri: capturedPhoto,
+          faceVerified: true,
+        }),
+      });
+
+      if (response.ok) {
+        // Success!
+        notify({ title: pendingCheckType === "checkin" ? "Đã vào ca" : "Đã ra ca", message: selectedTarget.name }).catch(() => {});
+        setCheckInStatus(pendingCheckType === "checkin" ? "checkedin" : "checkedout");
+        setCapturedPhoto(null);
+        setFaceVerified(false);
+        setMode("success");
+        setTimeout(() => setMode("none"), 2000);
+        return;
+      }
+    } catch (e) {
+      console.log("Network error, using offline queue");
+    }
+
+    // Fallback to offline queue
     await addToQueue(item);
-    notify({ title: pendingCheckType === "checkin" ? "Đã vào ca" : "Đã ra ca", message: assignedTarget.name }).catch(() => {});
+    notify({ title: pendingCheckType === "checkin" ? "Đã vào ca (chờ đồng bộ)" : "Đã ra ca (chờ đồng bộ)", message: selectedTarget.name }).catch(() => {});
     setCheckInStatus(pendingCheckType === "checkin" ? "checkedin" : "checkedout");
     setCapturedPhoto(null);
     setFaceVerified(false);
@@ -166,13 +289,28 @@ function CheckInScreen() {
     setMode("camera");
   };
 
-  if (!assignedTarget) {
+  if (isLoadingTargets) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <Text style={styles.greeting}>Xin chào, {user?.name?.split(" ").pop() ?? "Bạn"}</Text>
+          <ActivityIndicator size="small" color={Colors.secondary} />
+        </View>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.secondary} />
+          <Text style={styles.loadingText}>Đang tải dữ liệu...</Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (!selectedTarget) {
     return (
       <View style={styles.container}>
         <View style={styles.noTargetCard}>
           <Bell size={36} color={Colors.warning} />
-          <Text style={styles.noTargetTitle}>Chưa có mục tiêu được giao</Text>
-          <Text style={styles.noTargetText}>Vui lòng chờ Admin điều động bạn đến mục tiêu để có thể chấm công.</Text>
+          <Text style={styles.noTargetTitle}>Chưa có mục tiêu</Text>
+          <Text style={styles.noTargetText}>Admin chưa tạo mục tiêu nào hoặc chưa tải được dữ liệu mục tiêu.</Text>
         </View>
       </View>
     );
@@ -232,7 +370,7 @@ function CheckInScreen() {
           </View>
           <Text style={styles.previewText}>
             {new Date().toLocaleString("vi-VN")}{"\n"}
-            {assignedTarget.name}{"\n"}
+            {selectedTarget?.name ?? ""}{"\n"}
             {currentLocation ? `${currentLocation.latitude.toFixed(6)}, ${currentLocation.longitude.toFixed(6)}` : ""}
           </Text>
         </View>
@@ -268,9 +406,28 @@ function CheckInScreen() {
       <LinearGradient colors={[Colors.surface, Colors.primary]} style={styles.header}>
         <Text style={styles.greeting}>Xin chào, {user?.name?.split(" ").pop() ?? "Bạn"}</Text>
         <View style={styles.targetSelector}>
-          <Text style={styles.targetName}>{assignedTarget.name}</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
+            {targets.map((t) => {
+              const active = selectedTargetId === t.id;
+              const isAssigned = assignedTargetId === t.id;
+              return (
+                <TouchableOpacity
+                  key={t.id}
+                  style={[styles.targetChip, active && styles.targetChipActive]}
+                  onPress={() => setSelectedTargetId(t.id)}
+                >
+                  <Text style={[styles.targetChipText, active && styles.targetChipTextActive]}>{t.name}</Text>
+                  {isAssigned ? <Text style={styles.assignedBadge}>Được điều động</Text> : null}
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
         </View>
-        <Text style={styles.assignedNote}>Mục tiêu được Admin điều động</Text>
+        <Text style={styles.assignedNote}>
+          {assignedTargetId && selectedTargetId !== assignedTargetId
+            ? `Bạn chỉ được chấm công tại: ${assignedTarget?.name ?? assignedTargetId}`
+            : "Chọn mục tiêu để chấm công"}
+        </Text>
       </LinearGradient>
 
       <View style={styles.card}>
@@ -278,9 +435,9 @@ function CheckInScreen() {
           <MapPin size={18} color={Colors.secondary} />
           <Text style={styles.cardTitle}>Vị trí chấm công</Text>
         </View>
-        <Text style={styles.address}>{assignedTarget.address}</Text>
+        <Text style={styles.address}>{selectedTarget.address}</Text>
         <Text style={styles.coords}>
-          {assignedTarget.lat.toFixed(6)}, {assignedTarget.lng.toFixed(6)}
+          {selectedTarget.lat ? selectedTarget.lat.toFixed(6) : "0.000000"}, {selectedTarget.lng ? selectedTarget.lng.toFixed(6) : "0.000000"}
         </Text>
 
         <View style={styles.geoStatus}>
@@ -300,7 +457,7 @@ function CheckInScreen() {
                   <ShieldAlert size={20} color={Colors.danger} />
                 )}
                 <Text style={[styles.statusText, isInside ? styles.inside : styles.outside]}>
-                  {isInside ? "Bạn đang trong vùng chấm công" : `Ngoài vị trí · cách ${distance}m`}
+                  {isInside ? "Bạn đang trong vùng chấm công" : "Bạn đang ở ngoài vùng chấm công"}
                 </Text>
               </View>
               <View style={styles.progressBar}>
@@ -308,13 +465,13 @@ function CheckInScreen() {
                   style={[
                     styles.progressFill,
                     {
-                      width: `${Math.min(100, Math.max(0, ((assignedTarget.radius - (distance ?? assignedTarget.radius)) / assignedTarget.radius) * 100))}%`,
+                      width: `${Math.min(100, Math.max(0, ((selectedTarget.radius - (distance ?? selectedTarget.radius)) / selectedTarget.radius) * 100))}%`,
                       backgroundColor: isInside ? Colors.success : Colors.warning,
                     },
                   ]}
                 />
               </View>
-              <Text style={styles.radiusText}>Bán kính cho phép: {assignedTarget.radius}m</Text>
+              <Text style={styles.radiusText}>Bán kính cho phép: {selectedTarget.radius}m</Text>
             </>
           )}
         </View>
@@ -326,10 +483,21 @@ function CheckInScreen() {
       </View>
 
       <View style={styles.actions}>
+        {(() => {
+          const canCheckIn =
+            checkInStatus === "none" &&
+            (!assignedTargetId || selectedTargetId === assignedTargetId) &&
+            isInside;
+          const canCheckOut =
+            checkInStatus === "checkedin" &&
+            (!assignedTargetId || selectedTargetId === assignedTargetId) &&
+            isInside;
+          return (
+            <>
         <TouchableOpacity
-          style={[styles.actionButton, styles.checkInButton, (checkInStatus !== "none" || !isInside) && styles.disabledButton]}
+          style={[styles.actionButton, styles.checkInButton, !canCheckIn && styles.disabledButton]}
           onPress={() => startCheckIn("checkin")}
-          disabled={checkInStatus !== "none"}
+          disabled={!canCheckIn}
           testID="checkin-button"
         >
           <LogIn size={24} color="#fff" />
@@ -337,14 +505,17 @@ function CheckInScreen() {
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.actionButton, styles.checkOutButton, checkInStatus !== "checkedin" && styles.disabledButton]}
+          style={[styles.actionButton, styles.checkOutButton, !canCheckOut && styles.disabledButton]}
           onPress={() => startCheckIn("checkout")}
-          disabled={checkInStatus !== "checkedin"}
+          disabled={!canCheckOut}
           testID="checkout-button"
         >
           <LogOut size={24} color="#fff" />
           <Text style={styles.actionText}>Ra ca</Text>
         </TouchableOpacity>
+            </>
+          );
+        })()}
       </View>
 
       {pendingCount > 0 && (
@@ -371,7 +542,7 @@ function CheckInScreen() {
 
       <View style={styles.tipsCard}>
         <Text style={styles.tipsTitle}>Lưu ý chấm công</Text>
-        <Text style={styles.tipItem}>• Chỉ chấm công khi đứng trong bán kính {assignedTarget.radius}m</Text>
+        <Text style={styles.tipItem}>• Chỉ chấm công khi đứng trong bán kính {selectedTarget.radius}m</Text>
         <Text style={styles.tipItem}>• Bắt buộc selfie bằng camera trước</Text>
         <Text style={styles.tipItem}>• Ảnh được đóng dấu thời gian và tọa độ</Text>
         <Text style={styles.tipItem}>• Nếu ngoài vùng, hệ thống sẽ phát âm báo</Text>
@@ -454,4 +625,13 @@ const styles = StyleSheet.create({
   successCircle: { width: 120, height: 120, borderRadius: 60, backgroundColor: Colors.success, alignItems: "center", justifyContent: "center", marginBottom: 24 },
   successTitle: { fontSize: 24, fontWeight: "800" as const, color: Colors.text, marginBottom: 8 },
   successSubtitle: { fontSize: 14, color: Colors.textMuted },
+  targetChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
+  targetChipActive: { borderColor: Colors.secondary, backgroundColor: "rgba(0,200,151,0.1)" },
+  targetChipDisabled: { opacity: 0.45 },
+  targetChipText: { fontSize: 14, color: Colors.textMuted, fontWeight: "600" as const },
+  targetChipTextActive: { color: Colors.secondary },
+  targetChipTextDisabled: { color: Colors.textMuted },
+  assignedBadge: { marginTop: 2, fontSize: 11, color: Colors.secondary, fontWeight: "800" as const },
+  loadingContainer: { flex: 1, alignItems: "center", justifyContent: "center" },
+  loadingText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
 });
