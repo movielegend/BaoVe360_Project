@@ -1,6 +1,6 @@
 import { Tabs } from "expo-router";
 import { useAuth } from "@/providers/AuthProvider";
-import { Camera, CalendarDays, Package, Wallet, User, Shield, Users, Map, Bell, Target } from "lucide-react-native";
+import { Camera, CalendarDays, Package, Wallet, User, Shield, Users, Map, Clock } from "lucide-react-native";
 import React from "react";
 import Colors from "@/constants/colors";
 
@@ -39,6 +39,14 @@ export default function TabLayout() {
           title: "Chấm công",
           tabBarIcon: ({ color }) => <Camera size={22} color={color} />,
           href: isManager ? null : "/(tabs)",
+        }}
+      />
+      <Tabs.Screen
+        name="history"
+        options={{
+          title: "Lịch sử",
+          tabBarIcon: ({ color }) => <Clock size={22} color={color} />,
+          href: isManager ? null : "/history",
         }}
       />
       <Tabs.Screen

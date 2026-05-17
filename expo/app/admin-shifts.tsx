@@ -1,7 +1,7 @@
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
-import { useRouter } from "expo-router";
-import React, { useState, useEffect } from "react";
+import { useRouter, useFocusEffect } from "expo-router";
+import React, { useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -28,7 +28,19 @@ import {
   User,
   Shield,
 } from "lucide-react-native";
-import { API, TARGETS } from "@/constants/api";
+import { API } from "@/constants/api";
+import { notify } from "@/utils/notify";
+
+interface TargetFromAPI {
+  id: number;
+  targetCode: string;
+  name: string;
+  address: string;
+  lat: number;
+  lng: number;
+  radius: number;
+  ratePerHour: number;
+}
 
 interface ShiftFromAPI {
   id: number;
@@ -60,7 +72,6 @@ const DEFAULT_SHIFTS = [
   { name: "Ca ngày", startTime: "06:00", endTime: "14:00", isNight: false },
   { name: "Ca chiều", startTime: "14:00", endTime: "22:00", isNight: false },
   { name: "Ca đêm", startTime: "22:00", endTime: "06:00", isNight: true },
-  { name: "Ca hành chính", startTime: "08:00", endTime: "17:00", isNight: false },
 ];
 
 export default function AdminShiftsScreen() {
@@ -68,6 +79,7 @@ export default function AdminShiftsScreen() {
   const { user, isAdmin, isLeader } = useAuth();
   const [shifts, setShifts] = useState<ShiftFromAPI[]>([]);
   const [users, setUsers] = useState<EmployeeFromAPI[]>([]);
+  const [targets, setTargets] = useState<TargetFromAPI[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [creating, setCreating] = useState(false);
@@ -78,38 +90,44 @@ export default function AdminShiftsScreen() {
     endTime: "14:00",
     isNightShift: false,
     isOvertime: false,
-    targetId: null as string | null, // <-- ĐỔI THÀNH STRING | NULL
+    targetId: null as number | null,
     userId: null as number | null,
     shiftDate: new Date().toISOString().split('T')[0],
     status: "scheduled" as "scheduled" | "confirmed",
   });
   const [isSaving, setIsSaving] = useState(false);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       setIsLoading(true);
-      const [shiftsRes, usersRes] = await Promise.all([
+      const [shiftsRes, usersRes, targetsRes] = await Promise.all([
         fetch(`${API.ADMIN.SHIFTS}?date=${selectedDate}`, {
           headers: { "Authorization": `Bearer ${user?.token}` },
         }),
         fetch(API.ADMIN.USERS, {
           headers: { "Authorization": `Bearer ${user?.token}` },
         }),
+        fetch(API.TARGETS.LIST, {
+          headers: { "Authorization": `Bearer ${user?.token}` },
+        }),
       ]);
       
       if (shiftsRes.ok) setShifts(await shiftsRes.json());
       if (usersRes.ok) setUsers((await usersRes.json()).filter((u: EmployeeFromAPI) => u.role !== "admin"));
+      if (targetsRes.ok) setTargets(await targetsRes.json());
     } catch (e) {
       console.error(e);
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [selectedDate, user?.token]);
 
-  useEffect(() => {
-    if (!isAdmin && !isLeader) return;
-    fetchData();
-  }, [selectedDate]);
+  useFocusEffect(
+    useCallback(() => {
+      if (!isAdmin && !isLeader) return;
+      fetchData();
+    }, [isAdmin, isLeader, fetchData])
+  );
 
   if (!isAdmin && !isLeader) {
     return (
@@ -136,16 +154,39 @@ export default function AdminShiftsScreen() {
     setEditing(null);
   };
 
-    const openEdit = (s: ShiftFromAPI) => {
+  const formatTimeForInput = (timeStr: string): string => {
+    if (!timeStr) return "00:00";
+    return timeStr.split(":").slice(0, 2).join(":");
+  };
+
+  const formatDateForDisplay = (dateStr: string): string => {
+    if (!dateStr) return "";
+    const date = new Date(dateStr + "T00:00:00");
+    const day = String(date.getDate()).padStart(2, '0');
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const year = date.getFullYear();
+    return `${day}/${month}/${year}`;
+  };
+
+  const formatDateForInput = (dateStr: string): string => {
+    if (!dateStr) return "";
+    const date = new Date(dateStr + "T00:00:00");
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+
+  const openEdit = (s: ShiftFromAPI) => {
     setForm({
       name: s.name,
-      startTime: s.startTime,
-      endTime: s.endTime,
+      startTime: formatTimeForInput(s.startTime),
+      endTime: formatTimeForInput(s.endTime),
       isNightShift: s.isNightShift,
       isOvertime: s.isOvertime,
-      targetId: s.targetId ? String(s.targetId) : null, // <-- CHUYỂN SANG STRING
+      targetId: s.targetId ? s.targetId : null,
       userId: s.userId,
-      shiftDate: s.shiftDate,
+      shiftDate: formatDateForInput(s.shiftDate),
       status: s.status as "scheduled" | "confirmed",
     });
     setEditing(s);
@@ -163,24 +204,34 @@ export default function AdminShiftsScreen() {
       const url = editing ? API.ADMIN.SHIFT(editing.id) : API.ADMIN.SHIFTS;
       const method = editing ? "PUT" : "POST";
       
+      const payload = {
+        ...form,
+      };
+      
+      console.log("Sending payload:", payload);
+      
       const response = await fetch(url, {
         method,
         headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${user?.token}`,
         },
-        body: JSON.stringify(form),
+        body: JSON.stringify(payload),
       });
       
       if (response.ok) {
+        await notify({ title: editing ? "Cập nhật ca làm" : "Tạo ca làm", message: editing ? "Đã cập nhật ca làm thành công" : "Đã tạo ca làm thành công" });
         Alert.alert("Thành công", editing ? "Cập nhật ca làm thành công" : "Tạo ca làm thành công");
         setCreating(false);
         setEditing(null);
         fetchData();
       } else {
-        throw new Error("Lưu thất bại");
+        const errorText = await response.text();
+        console.error("Response error:", errorText);
+        throw new Error(`Lưu thất bại: ${errorText}`);
       }
     } catch (e: any) {
+      console.error("Handle save error:", e);
       Alert.alert("Lỗi", e.message || "Lưu thất bại, vui lòng thử lại");
     } finally {
       setIsSaving(false);
@@ -201,6 +252,7 @@ export default function AdminShiftsScreen() {
               headers: { "Authorization": `Bearer ${user?.token}` },
             });
             if (response.ok) {
+              await notify({ title: "Xóa ca làm", message: "Đã xóa ca làm thành công" });
               Alert.alert("Thành công", "Xóa ca làm thành công");
               fetchData();
             }
@@ -239,7 +291,7 @@ export default function AdminShiftsScreen() {
         <TouchableOpacity style={styles.dateBtn} onPress={previousDay}>
           <ChevronLeft size={20} color={Colors.text} />
         </TouchableOpacity>
-        <Text style={styles.dateText}>{selectedDate}</Text>
+        <Text style={styles.dateText}>{formatDateForDisplay(selectedDate)}</Text>
         <TouchableOpacity style={styles.dateBtn} onPress={nextDay}>
           <ChevronLeft size={20} color={Colors.text} style={{ transform: [{ rotate: "180deg" }] }} />
         </TouchableOpacity>
@@ -331,7 +383,7 @@ export default function AdminShiftsScreen() {
                 >
                   <Text style={[styles.chipText, form.targetId === null && styles.chipTextActive]}>Chưa chọn</Text>
                 </TouchableOpacity>
-                {TARGETS.map((t) => (
+                {targets.map((t) => (
                   <TouchableOpacity
                     key={t.id}
                     style={[styles.chip, form.targetId === t.id && styles.chipActive]}

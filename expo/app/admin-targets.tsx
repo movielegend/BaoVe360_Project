@@ -51,7 +51,8 @@ interface EmployeeFromAPI {
 }
 
 interface LocalTarget {
-  id: string;
+  id: number;
+  targetCode: string;
   name: string;
   address: string;
   lat: number;
@@ -66,7 +67,7 @@ export default function AdminTargetsScreen() {
   const { showNotification } = useNotification();
   const [users, setUsers] = useState<EmployeeFromAPI[]>([]);
   const [isLoadingUsers, setIsLoadingUsers] = useState(true);
-  const [pickerForId, setPickerForId] = useState<string | null>(null);
+  const [pickerForId, setPickerForId] = useState<number | null>(null);
   const [creatingTarget, setCreatingTarget] = useState(false);
   const [editingTarget, setEditingTarget] = useState<LocalTarget | null>(null);
   const [pinLoading, setPinLoading] = useState(false);
@@ -88,8 +89,8 @@ export default function AdminTargetsScreen() {
     ratePerHour: "25000",
   });
   const [isSavingTarget, setIsSavingTarget] = useState(false);
-  const [assignments, setAssignments] = useState<Record<string, string>>({});
-  const [selectedDispatchUserId, setSelectedDispatchUserId] = useState<string | null>(null);
+  const [assignments, setAssignments] = useState<Record<string, number>>({});
+  const [selectedDispatchUserId, setSelectedDispatchUserId] = useState<number | null>(null);
   
   const pickerFor = targets.find((t) => t.id === pickerForId) ?? null;
   const teamMembers = users.filter((u) => u.role !== "admin");
@@ -268,7 +269,7 @@ export default function AdminTargetsScreen() {
     setCreatingTarget(true);
   };
 
-  const handleDeleteTarget = async (targetId: string) => {
+  const handleDeleteTarget = async (targetId: number) => {
     const targetToDelete = targets.find(t => t.id === targetId);
     if (!targetToDelete || !isAdmin) return;
     
@@ -298,7 +299,7 @@ export default function AdminTargetsScreen() {
   const handleAssign = async () => {
     if (!isAdmin || !pickerFor || !selectedDispatchUserId) return;
     try {
-      const current = assignments[selectedDispatchUserId];
+      const current = assignments[String(selectedDispatchUserId)];
       if (current && current !== pickerFor.id) {
         const proceed = await new Promise((resolve) => {
           Alert.alert(
@@ -313,15 +314,19 @@ export default function AdminTargetsScreen() {
         if (!proceed) return;
       }
 
+      const payload = { userId: selectedDispatchUserId, targetId: pickerFor.id };
+      console.log("📝 Gửi request điều động:", payload);
       const res = await fetch(API.ASSIGNMENTS.ASSIGN, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${user?.token}`,
         },
-        body: JSON.stringify({ userId: Number(selectedDispatchUserId), targetId: pickerFor.id }),
+        body: JSON.stringify(payload),
       });
+      console.log("📡 Response status:", res.status);
       const data = await res.json().catch(() => ({}));
+      console.log("📡 Response data:", data);
       if (!res.ok) throw new Error(data.error || "Điều động thất bại");
 
       showNotification({
@@ -404,7 +409,7 @@ export default function AdminTargetsScreen() {
               <View style={styles.iconCircle}><Target size={20} color={Colors.secondary} /></View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.name}>{t.name}</Text>
-                <Text style={styles.code}>{t.id}</Text>
+                <Text style={styles.code}>{t.targetCode}</Text>
               </View>
               {isAdmin && (
                 <View style={{ flexDirection: "row", gap: 6 }}>
@@ -514,11 +519,11 @@ export default function AdminTargetsScreen() {
                   const empKey = String(emp.id);
                   const assignedTo = assignments[empKey] || null;
                   const assignedHere = assignedTo === pickerFor?.id;
-                  const isSelected = selectedDispatchUserId === empKey;
+                  const isSelected = selectedDispatchUserId === emp.id;
                   return (
                     <TouchableOpacity
                       key={emp.id}
-                      onPress={() => setSelectedDispatchUserId(empKey)}
+                      onPress={() => setSelectedDispatchUserId(emp.id)}
                       style={[styles.empPick, isSelected && styles.empPickSelected, assignedHere && styles.empPickActive]}
                     >
                       <View style={{ flex: 1 }}>

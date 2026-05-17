@@ -3,7 +3,7 @@ import { Platform, StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
 
 export interface MapMarker {
-  id: string;
+  id: string | number;
   lat: number;
   lng: number;
   title: string;
@@ -23,7 +23,7 @@ interface GoogleMapViewProps {
   /** When user taps the map, returns lat/lng. Used for "ghim vị trí" */
   onMapPress?: (lat: number, lng: number) => void;
   /** When user taps a marker by id */
-  onMarkerPress?: (id: string) => void;
+  onMarkerPress?: (id: string | number) => void;
   style?: object;
 }
 
@@ -108,7 +108,11 @@ export default function GoogleMapView({
     try {
       const data = JSON.parse(raw);
       if (data.type === "press" && onMapPress) onMapPress(data.lat, data.lng);
-      if (data.type === "marker" && onMarkerPress) onMarkerPress(String(data.id));
+      if (data.type === "marker" && onMarkerPress) {
+        let id = data.id;
+        if (!isNaN(id)) id = Number(id);
+        onMarkerPress(id);
+      }
     } catch {}
   };
 

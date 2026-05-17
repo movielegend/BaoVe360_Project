@@ -21,6 +21,7 @@ import {
   Wallet,
   Package,
   ClipboardList,
+  Clock,
 } from "lucide-react-native";
 import GoogleMapView, { type MapMarker } from "@/components/GoogleMapView";
 import { API, TARGETS } from "@/constants/api";
@@ -122,6 +123,7 @@ export default function AdminHomeScreen() {
     ? [
         { id: "targets", label: "Mục tiêu", icon: Target, color: "#F59E0B", route: "/admin-targets" },
         { id: "users", label: "Nhân sự", icon: Users, color: "#8B5CF6", route: "/admin-users" },
+        { id: "history", label: "Lịch sử CC", icon: ClipboardList, color: "#3B82F6", route: "/admin-checkin-history" },
         { id: "payroll", label: "Lương", icon: Wallet, color: "#10B981", route: "/admin-payroll" },
         { id: "pending", label: "Duyệt ĐK", icon: UserCheck, color: "#06B6D4", route: "/admin-pending-registrations" },
         { id: "inventory", label: "Kho CCHT", icon: Package, color: "#EC4899", route: "/admin-inventory" },

@@ -27,6 +27,7 @@ export function useGeofencing(target: TargetLocation) {
   const [isInside, setIsInside] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hasCheckedInitial, setHasCheckedInitial] = useState(false);
 
   const checkLocation = useCallback(async () => {
     setIsLoading(true);
@@ -40,7 +41,7 @@ export function useGeofencing(target: TargetLocation) {
       }
 
       const loc = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.BestForNavigation,
+        accuracy: Location.Accuracy.Balanced,
       });
 
       const dist = getDistanceFromLatLonInMeters(
@@ -58,11 +59,14 @@ export function useGeofencing(target: TargetLocation) {
     } finally {
       setIsLoading(false);
     }
-  }, [target]);
+  }, [target.lat, target.lng, target.radius]);
 
   useEffect(() => {
-    checkLocation();
-  }, [checkLocation]);
+    if (!hasCheckedInitial) {
+      checkLocation();
+      setHasCheckedInitial(true);
+    }
+  }, [hasCheckedInitial, checkLocation]);
 
   return { currentLocation, distance, isInside, isLoading, error, checkLocation };
 }

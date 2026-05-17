@@ -41,14 +41,15 @@ export const API = {
   },
   CHECK_IN: {
     CREATE: `${BASE_URL}/checkin`,
-    HISTORY: (userId: number) => `${BASE_URL}/checkin/history/${userId}`,
+    HISTORY: `${BASE_URL}/checkin/history`,
+    HISTORY_BY_USER: (userId: number) => `${BASE_URL}/checkin/history/${userId}`,
     OFFLINE_SYNC: `${BASE_URL}/checkin/sync`,
   },
   TARGETS: {
     LIST: `${BASE_URL}/targets`,
     CREATE: `${BASE_URL}/targets`,
-    UPDATE: (id: string) => `${BASE_URL}/targets/${id}`,
-    DELETE: (id: string) => `${BASE_URL}/targets/${id}`,
+    UPDATE: (id: number) => `${BASE_URL}/targets/${id}`,
+    DELETE: (id: number) => `${BASE_URL}/targets/${id}`,
   },
   ASSIGNMENTS: {
     LIST: `${BASE_URL}/assignments`,
@@ -91,12 +92,15 @@ export const API = {
     UPDATE_USER: (id: number) => `${BASE_URL}/users/${id}`,
     SHIFTS: `${BASE_URL}/admin/shifts`, // <-- THÊM DÒNG NÀY
     SHIFT: (id: number) => `${BASE_URL}/admin/shifts/${id}`, // <-- THÊM DÒNG NÀY
+    CHECKIN_HISTORY: `${BASE_URL}/admin/checkin-history`,
+    CHECKIN_DELETE: (id: number) => `${BASE_URL}/admin/checkins/${id}`,
   },
 };
 
 export const TARGETS = [
   {
-    id: "MT001",
+    id: 1,
+    targetCode: "MT001",
     name: "Vị trí A",
     address: "21°25'09.9\"N 105°34'37.8\"E",
     lat: 21.419417,
@@ -105,7 +109,8 @@ export const TARGETS = [
     ratePerHour: 25000,
   },
   {
-    id: "MT002",
+    id: 2,
+    targetCode: "MT002",
     name: "Vị trí B",
     address: "21°19'20.2\"N 105°35'56.5\"E",
     lat: 21.322278,

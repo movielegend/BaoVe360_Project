@@ -1,6 +1,7 @@
 import Colors from "@/constants/colors";
 import { API } from "@/constants/api";
-import React, { useState } from "react";
+import { useFocusEffect } from "expo-router";
+import React, { useState, useCallback } from "react";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImageManipulator from "expo-image-manipulator";
 import { Platform } from "react-native";
@@ -21,22 +22,21 @@ import { useAuth } from "@/providers/AuthProvider";
 
 interface EquipmentItem {
   id: string;
+  equipmentCode: string;
   name: string;
-  status: "active" | "damaged" | "returned";
-  issuedDate: string;
+  description: string | null;
+  status: "available" | "assigned" | "damaged" | "lost";
+  assignedAt: string | null;
+  assignStatus: string | null;
+  imageUrl: string | null;
 }
-
-// MOCK DATA - sẽ thay bằng API sau
-const EQUIPMENT_LIST: EquipmentItem[] = [
-  { id: "TB001", name: "Bộ đàm Motorola", status: "active", issuedDate: "2026-01-10" },
-  { id: "TB002", name: "Đèn pin siêu sáng", status: "active", issuedDate: "2026-01-10" },
-  { id: "TB003", name: "Áo phản quang", status: "active", issuedDate: "2026-02-01" },
-];
 
 type CaptureMode = null | "equipment";
 
 export default function EquipmentScreen() {
   const { user } = useAuth();
+  const [equipmentList, setEquipmentList] = useState<EquipmentItem[]>([]);
+  const [isLoadingEquipment, setIsLoadingEquipment] = useState(true);
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedItem, setSelectedItem] = useState<EquipmentItem | null>(null);
   const [reportType, setReportType] = useState<"damage" | "lost">("damage");
@@ -46,6 +46,29 @@ export default function EquipmentScreen() {
   const [isLoading, setIsLoading] = useState(false);
   const cameraRef = React.useRef<CameraView>(null);
   const [permission, requestPermission] = useCameraPermissions();
+
+  const fetchEquipment = useCallback(async () => {
+    try {
+      setIsLoadingEquipment(true);
+      const response = await fetch(API.EQUIPMENT.LIST, {
+        headers: { "Authorization": `Bearer ${user?.token}` },
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setEquipmentList(data.filter((item: EquipmentItem) => item.assignStatus === "active"));
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsLoadingEquipment(false);
+    }
+  }, [user?.token]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchEquipment();
+    }, [fetchEquipment])
+  );
 
   const openReport = (item: EquipmentItem) => {
     setSelectedItem(item);
@@ -148,46 +171,66 @@ export default function EquipmentScreen() {
         <Text style={styles.headerSubtitle}>Công cụ hỗ trợ đang được giao</Text>
       </View>
 
-      <View style={styles.statsRow}>
-        <View style={styles.statBox}>
-          <Text style={styles.statNumber}>{EQUIPMENT_LIST.length}</Text>
-          <Text style={styles.statLabel}>Đang giữ</Text>
+      {isLoadingEquipment ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.secondary} />
+          <Text style={styles.loadingText}>Đang tải tài sản...</Text>
         </View>
-        <View style={styles.statBox}>
-          <Text style={styles.statNumber}>0</Text>
-          <Text style={styles.statLabel}>Báo hỏng</Text>
-        </View>
-        <View style={styles.statBox}>
-          <Text style={styles.statNumber}>0</Text>
-          <Text style={styles.statLabel}>Chờ duyệt</Text>
-        </View>
-      </View>
-
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Danh sách tài sản</Text>
-        {EQUIPMENT_LIST.map((item) => (
-          <View key={item.id} style={styles.itemCard}>
-            <View style={styles.itemRow}>
-              <View style={styles.itemIcon}>
-                <Package size={22} color={Colors.secondary} />
-              </View>
-              <View style={styles.itemInfo}>
-                <Text style={styles.itemName}>{item.name}</Text>
-                <Text style={styles.itemId}>Mã: {item.id}</Text>
-                <Text style={styles.itemDate}>Ngày cấp: {item.issuedDate}</Text>
-              </View>
-              <View style={[styles.statusBadge, styles.activeBadge]}>
-                <CheckCircle size={12} color={Colors.success} />
-                <Text style={styles.statusLabel}>Tốt</Text>
-              </View>
+      ) : (
+        <>
+          <View style={styles.statsRow}>
+            <View style={styles.statBox}>
+              <Text style={styles.statNumber}>{equipmentList.length}</Text>
+              <Text style={styles.statLabel}>Đang giữ</Text>
             </View>
-            <TouchableOpacity style={styles.reportBtn} onPress={() => openReport(item)}>
-              <Wrench size={14} color={Colors.danger} />
-              <Text style={styles.reportText}>Báo hỏng / Mất</Text>
-            </TouchableOpacity>
+            <View style={styles.statBox}>
+              <Text style={styles.statNumber}>0</Text>
+              <Text style={styles.statLabel}>Báo hỏng</Text>
+            </View>
+            <View style={styles.statBox}>
+              <Text style={styles.statNumber}>0</Text>
+              <Text style={styles.statLabel}>Chờ duyệt</Text>
+            </View>
           </View>
-        ))}
-      </View>
+
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Danh sách tài sản</Text>
+            {equipmentList.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <Package size={36} color={Colors.textMuted} />
+                <Text style={styles.emptyText}>Chưa có tài sản nào được cấp</Text>
+              </View>
+            ) : (
+              equipmentList.map((item) => (
+                <View key={item.id} style={styles.itemCard}>
+                  <View style={styles.itemRow}>
+                    {item.imageUrl ? (
+                    <Image source={{ uri: item.imageUrl.startsWith('http') ? item.imageUrl : `${API.BASE_URL.replace('/api', '')}${item.imageUrl}` }} style={styles.itemImage} />
+                  ) : (
+                    <View style={styles.itemIcon}>
+                      <Package size={22} color={Colors.secondary} />
+                    </View>
+                  )}
+                    <View style={styles.itemInfo}>
+                      <Text style={styles.itemName}>{item.name}</Text>
+                      <Text style={styles.itemId}>Mã: {item.equipmentCode}</Text>
+                      {item.assignedAt && <Text style={styles.itemDate}>Ngày cấp: {item.assignedAt.split('T')[0]}</Text>}
+                    </View>
+                    <View style={[styles.statusBadge, styles.activeBadge]}>
+                      <CheckCircle size={12} color={Colors.success} />
+                      <Text style={styles.statusLabel}>Tốt</Text>
+                    </View>
+                  </View>
+                  <TouchableOpacity style={styles.reportBtn} onPress={() => openReport(item)}>
+                    <Wrench size={14} color={Colors.danger} />
+                    <Text style={styles.reportText}>Báo hỏng / Mất</Text>
+                  </TouchableOpacity>
+                </View>
+              ))
+            )}
+          </View>
+        </>
+      )}
 
       <TouchableOpacity style={styles.receiveBtn} onPress={() => Alert.alert("Thông báo", "Tính năng xác nhận nhận đồ từ kho sẽ được kích hoạt khi có yêu cầu mới.")}>
         <Package size={18} color="#fff" />
@@ -262,6 +305,10 @@ export default function EquipmentScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.primary },
   scroll: { paddingBottom: 24 },
+  loadingContainer: { padding: 48, alignItems: "center" },
+  loadingText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
+  emptyContainer: { padding: 32, alignItems: "center" },
+  emptyText: { color: Colors.textMuted, marginTop: 12, textAlign: "center" },
   header: { paddingHorizontal: 16, paddingTop: 20, paddingBottom: 12 },
   headerTitle: { fontSize: 22, fontWeight: "800" as const, color: Colors.text },
   headerSubtitle: { fontSize: 14, color: Colors.textMuted, marginTop: 2 },
@@ -274,6 +321,7 @@ const styles = StyleSheet.create({
   itemCard: { backgroundColor: Colors.surface, borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
   itemRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   itemIcon: { width: 44, height: 44, borderRadius: 12, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
+  itemImage: { width: 44, height: 44, borderRadius: 12, resizeMode: "cover" },
   itemInfo: { flex: 1, gap: 2 },
   itemName: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
   itemId: { fontSize: 12, color: Colors.textMuted },

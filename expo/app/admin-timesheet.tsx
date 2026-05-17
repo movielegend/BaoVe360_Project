@@ -49,7 +49,7 @@ export default function AdminTimesheetScreen() {
     
     try {
       setIsLoading(true);
-      const response = await fetch(`${API.CHECK_IN.HISTORY(userId)}?monthYear=${monthYear}`, {
+      const response = await fetch(`${API.CHECK_IN.HISTORY_BY_USER(userId)}?monthYear=${monthYear}`, {
         headers: {
           "Authorization": `Bearer ${user?.token}`,
         },

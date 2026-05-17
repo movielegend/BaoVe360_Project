@@ -47,17 +47,20 @@ function CheckInScreen() {
 const [targets, setTargets] = useState<any[]>([]);
 const [isLoadingTargets, setIsLoadingTargets] = useState(true);
 
-const [assignedTargetId, setAssignedTargetId] = useState<string | null>(null);
-const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
+const [assignedTargetId, setAssignedTargetId] = useState<number | null>(null);
+const [selectedTargetId, setSelectedTargetId] = useState<number | null>(null);
 const [shifts, setShifts] = useState<any[]>([]);
 const [isLoadingShifts, setIsLoadingShifts] = useState(true);
 
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  
   // Lấy Targets từ API và mục tiêu được điều động từ server
-  const fetchData = async () => {
+  const fetchData = async (showLoading = true) => {
   if (!user?.token) return;
   try {
-    setIsLoadingTargets(true);
+    if (showLoading) setIsLoadingTargets(true);
 
+    console.log("Fetching targets...");
     const targetsRes = await fetch(API.TARGETS.LIST, {
       headers: { Authorization: `Bearer ${user.token}` },
     });
@@ -65,39 +68,53 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
     let fetchedTargets: any[] = [];
     if (targetsRes.ok) {
       fetchedTargets = await targetsRes.json();
+      console.log("Targets received:", fetchedTargets);
+      console.log("First target id type:", typeof fetchedTargets[0]?.id, "value:", fetchedTargets[0]?.id);
       setTargets(fetchedTargets);
+    } else {
+      console.error("Targets response not ok:", targetsRes.status, targetsRes.statusText);
     }
 
+    console.log("Fetching assignments...");
     const assignRes = await fetch(API.ASSIGNMENTS.ME, {
       headers: { Authorization: `Bearer ${user.token}` },
     });
 
     if (assignRes.ok) {
       const a = await assignRes.json();
+      console.log("Assignments received:", a);
       const tid = a?.assignedTargetId ?? null;
+      console.log("Assigned target id type:", typeof tid, "value:", tid);
       setAssignedTargetId(tid);
 
       if (tid) {
         setSelectedTargetId(tid);
-      } else if (fetchedTargets.length > 0) {
+      } else if (fetchedTargets.length > 0 && !selectedTargetId) {
+        console.log("Setting selected target to first target id:", fetchedTargets[0].id);
         setSelectedTargetId(fetchedTargets[0].id);
       }
     } else {
+      console.error("Assignments response not ok:", assignRes.status, assignRes.statusText);
       setAssignedTargetId(null);
-      if (fetchedTargets.length > 0) setSelectedTargetId(fetchedTargets[0].id);
+      if (fetchedTargets.length > 0 && !selectedTargetId) {
+        setSelectedTargetId(fetchedTargets[0].id);
+      }
     }
   } catch (e) {
     console.error("fetchData error:", e);
   } finally {
-    setIsLoadingTargets(false);
+    if (showLoading) {
+      setIsLoadingTargets(false);
+      setHasLoadedOnce(true);
+    }
   }
 };
 
   // Lấy Shifts (ca làm) của nhân viên từ API
-  const fetchShifts = async () => {
+  const fetchShifts = async (showLoading = true) => {
     if (!user?.token) return;
     try {
-      setIsLoadingShifts(true);
+      if (showLoading) setIsLoadingShifts(true);
       const response = await fetch(API.SCHEDULE.LIST, {
         headers: { "Authorization": `Bearer ${user.token}` },
       });
@@ -108,26 +125,16 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
     } catch (e) {
       console.error("Lỗi lấy shifts:", e);
     } finally {
-      setIsLoadingShifts(false);
+      if (showLoading) setIsLoadingShifts(false);
     }
   };
 
   // Gọi fetch khi màn hình mở và khi focus lại
   useFocusEffect(
     useCallback(() => {
-      fetchData();
-      fetchShifts();
-      
-      // Polling mỗi 5 giây để đồng bộ dữ liệu
-      const intervalId = setInterval(() => {
-        fetchData();
-        fetchShifts();
-      }, 5000);
-      
-      return () => {
-        clearInterval(intervalId);
-      };
-    }, [user?.token])
+      fetchData(!hasLoadedOnce);
+      fetchShifts(!hasLoadedOnce);
+    }, [user?.token, hasLoadedOnce])
   );
   const selectedTarget = selectedTargetId ? targets.find((t) => t.id === selectedTargetId) : targets[0];
   const assignedTarget = assignedTargetId ? targets.find((t) => t.id === assignedTargetId) : null;

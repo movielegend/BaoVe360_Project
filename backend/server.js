@@ -251,10 +251,27 @@ app.post('/api/checkin', authMiddleware, async (req, res) => {
     const { targetId, shiftId, checkType, lat, lng, distanceMeters, photoUri, faceVerified } = req.body;
     const pool = await getPool();
     let resolvedTargetId = targetId;
+    let savedPhotoPath = photoUri;
+    
+    // Handle base64 image and save to uploads folder
+    if (photoUri && photoUri.startsWith('data:image')) {
+      const matches = photoUri.match(/^data:image\/([A-Za-z-+/]+);base64,(.+)$/);
+      if (matches) {
+        const ext = matches[1] === 'jpeg' ? 'jpg' : matches[1];
+        const filename = `checkin_${Date.now()}_${req.user.id}.${ext}`;
+        const filepath = path.join(uploadDir, filename);
+        fs.writeFileSync(filepath, Buffer.from(matches[2], 'base64'));
+        savedPhotoPath = `/uploads/${filename}`;
+      }
+    }
+    
     if (typeof targetId === 'string') {
       const t = await pool.request().input('code', sql.NVarChar, targetId).query('SELECT id FROM Targets WHERE targetCode = @code');
       resolvedTargetId = t.recordset[0]?.id;
+    } else if (typeof targetId === 'number') {
+      resolvedTargetId = targetId;
     }
+    
     if (!resolvedTargetId) return res.status(400).json({ error: 'Target not found' });
     await pool.request()
       .input('userId', sql.Int, req.user.id)
@@ -264,7 +281,7 @@ app.post('/api/checkin', authMiddleware, async (req, res) => {
       .input('lat', sql.Decimal(10,7), lat)
       .input('lng', sql.Decimal(10,7), lng)
       .input('distance', sql.Int, distanceMeters)
-      .input('photo', sql.NVarChar, photoUri)
+      .input('photo', sql.NVarChar, savedPhotoPath)
       .input('faceVerified', sql.Bit, faceVerified ? 1 : 0)
       .input('isInside', sql.Bit, distanceMeters <= 50 ? 1 : 0)
       .query(`INSERT INTO CheckIns (userId, targetId, shiftId, checkType, latitude, longitude, distanceMeters, photoUri, faceVerified, isInsideGeofence)
@@ -281,7 +298,110 @@ app.get('/api/checkin/history', authMiddleware, async (req, res) => {
     const pool = await getPool();
     const result = await pool.request().input('userId', sql.Int, req.user.id)
       .query(`SELECT c.*, t.name as targetName FROM CheckIns c JOIN Targets t ON c.targetId = t.id WHERE c.userId = @userId ORDER BY c.checkTime DESC`);
-    res.json(result.recordset);
+    
+    // Prepend full URL to photo paths
+    const records = result.recordset.map(record => ({
+      ...record,
+      photoUri: record.photoUri 
+        ? (record.photoUri.startsWith('http') ? record.photoUri : `${req.protocol}://${req.get('host')}${record.photoUri}`) 
+        : null
+    }));
+    
+    res.json(records);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Endpoint for admin to get check-in history for a specific user (for timesheet)
+app.get('/api/checkin/history/:userId', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const userId = parseInt(req.params.userId, 10);
+    if (isNaN(userId)) {
+      return res.status(400).json({ error: 'Invalid user id' });
+    }
+    
+    const pool = await getPool();
+    let query = `SELECT c.*, t.name as targetName FROM CheckIns c JOIN Targets t ON c.targetId = t.id WHERE c.userId = @userId`;
+    
+    // Optional monthYear filter (format: MM/YYYY)
+    if (req.query.monthYear) {
+      const [month, year] = req.query.monthYear.split('/');
+      if (month && year) {
+        query += ` AND MONTH(c.checkTime) = ${parseInt(month, 10)} AND YEAR(c.checkTime) = ${parseInt(year, 10)}`;
+      }
+    }
+    
+    query += ` ORDER BY c.checkTime DESC`;
+    
+    const result = await pool.request()
+      .input('userId', sql.Int, userId)
+      .query(query);
+    
+    // Prepend full URL to photo paths
+    const records = result.recordset.map(record => ({
+      ...record,
+      photoUri: record.photoUri 
+        ? (record.photoUri.startsWith('http') ? record.photoUri : `${req.protocol}://${req.get('host')}${record.photoUri}`) 
+        : null
+    }));
+    
+    res.json(records);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Admin: Lấy lịch sử chấm công toàn bộ nhân viên
+app.get('/api/admin/checkin-history', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    console.log("📥 GET /api/admin/checkin-history called by user:", req.user.id);
+    const pool = await getPool();
+    const result = await pool.request()
+      .query(`SELECT c.*, t.name as targetName, u.fullName, u.userCode 
+              FROM CheckIns c 
+              JOIN Targets t ON c.targetId = t.id 
+              JOIN Users u ON c.userId = u.id 
+              ORDER BY c.checkTime DESC`);
+    
+    console.log("✅ Query result count:", result.recordset.length);
+    
+    // Prepend full URL to photo paths
+    const records = result.recordset.map(record => ({
+      ...record,
+      photoUri: record.photoUri 
+        ? (record.photoUri.startsWith('http') ? record.photoUri : `${req.protocol}://${req.get('host')}${record.photoUri}`) 
+        : null
+    }));
+    
+    console.log("📤 Sending back", records.length, "records");
+    res.json(records);
+  } catch (e) {
+    console.error("❌ Error in /api/admin/checkin-history:", e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Admin: Xóa bản ghi chấm công
+app.delete('/api/admin/checkins/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const checkInId = parseInt(req.params.id, 10);
+    if (isNaN(checkInId)) {
+      return res.status(400).json({ error: 'Invalid check-in id' });
+    }
+    
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, checkInId)
+      .query('DELETE FROM CheckIns WHERE id = @id');
+    
+    if (result.rowsAffected[0] === 0) {
+      return res.status(404).json({ error: 'Check-in not found' });
+    }
+    
+    res.json({ message: 'Xóa bản ghi chấm công thành công' });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -294,9 +414,25 @@ app.post('/api/checkin/sync', authMiddleware, async (req, res) => {
     const pool = await getPool();
     for (const item of items) {
       let resolvedTargetId = item.targetId;
+      let savedPhotoPath = item.photoUri;
+      
+      // Handle base64 image and save to uploads folder
+      if (item.photoUri && item.photoUri.startsWith('data:image')) {
+        const matches = item.photoUri.match(/^data:image\/([A-Za-z-+/]+);base64,(.+)$/);
+        if (matches) {
+          const ext = matches[1] === 'jpeg' ? 'jpg' : matches[1];
+          const filename = `checkin_${Date.now()}_${req.user.id}.${ext}`;
+          const filepath = path.join(uploadDir, filename);
+          fs.writeFileSync(filepath, Buffer.from(matches[2], 'base64'));
+          savedPhotoPath = `/uploads/${filename}`;
+        }
+      }
+      
       if (typeof item.targetId === 'string') {
         const t = await pool.request().input('code', sql.NVarChar, item.targetId).query('SELECT id FROM Targets WHERE targetCode = @code');
         resolvedTargetId = t.recordset[0]?.id;
+      } else if (typeof item.targetId === 'number') {
+        resolvedTargetId = item.targetId;
       }
       if (!resolvedTargetId) continue;
       await pool.request()
@@ -307,7 +443,7 @@ app.post('/api/checkin/sync', authMiddleware, async (req, res) => {
         .input('lat', sql.Decimal(10,7), item.lat)
         .input('lng', sql.Decimal(10,7), item.lng)
         .input('distance', sql.Int, item.distanceMeters || 0)
-        .input('photo', sql.NVarChar, item.photoUri)
+        .input('photo', sql.NVarChar, savedPhotoPath)
         .input('isInside', sql.Bit, (item.distanceMeters || 0) <= 50 ? 1 : 0)
         .query(`INSERT INTO CheckIns (userId, targetId, checkType, checkTime, latitude, longitude, distanceMeters, photoUri, isInsideGeofence, isOfflineSync, syncedAt)
                 VALUES (@userId, @targetId, @checkType, @checkTime, @lat, @lng, @distance, @photo, @isInside, 1, GETDATE())`);
@@ -340,6 +476,12 @@ app.post('/api/schedule/requests', authMiddleware, async (req, res) => {
   try {
     const { requestType, title, description, requestDate } = req.body;
     const pool = await getPool();
+    
+    // Get full user data
+    const userResult = await pool.request().input('userId', sql.Int, req.user.id)
+      .query('SELECT fullName, userCode FROM Users WHERE id = @userId');
+    const currentUser = userResult.recordset[0];
+    
     await pool.request()
       .input('userId', sql.Int, req.user.id)
       .input('type', sql.NVarChar, requestType)
@@ -347,6 +489,18 @@ app.post('/api/schedule/requests', authMiddleware, async (req, res) => {
       .input('description', sql.NVarChar, description)
       .input('date', sql.Date, requestDate)
       .query(`INSERT INTO Requests (userId, requestType, title, description, requestDate) VALUES (@userId, @type, @title, @description, @date)`);
+    
+    // Insert notification for all admins
+    const adminsResult = await pool.request().query("SELECT id FROM Users WHERE role = 'admin' AND isActive = 1");
+    for (const admin of adminsResult.recordset) {
+      await pool.request()
+        .input('title', sql.NVarChar, `Yêu cầu mới: ${title}`)
+        .input('msg', sql.NVarChar, `${currentUser?.fullName || currentUser?.userCode || 'Nhân viên'} đã gửi yêu cầu`)
+        .input('type', sql.NVarChar, 'request')
+        .input('userId', sql.Int, admin.id)
+        .query(`INSERT INTO Notifications (title, message, type, userId, isRead) VALUES (@title, @msg, @type, @userId, 0)`);
+    }
+    
     res.json({ message: 'Gửi yêu cầu thành công' });
   } catch (e) {
     console.error(e);
@@ -815,18 +969,30 @@ app.post('/api/admin/shifts', authMiddleware, adminMiddleware, async (req, res) 
     const count = codeResult.recordset[0].cnt;
     const shiftCode = `CA${String(count + 1).padStart(3, '0')}`;
     
+    const formatTime = (timeStr) => {
+      if (!timeStr) return null;
+      const parts = timeStr.split(':');
+      if (parts.length >= 2) {
+        return `${parts[0]}:${parts[1]}`;
+      }
+      return timeStr;
+    };
+
+    const formattedStartTime = formatTime(startTime);
+    const formattedEndTime = formatTime(endTime);
+
     await pool.request()
       .input('code', sql.NVarChar, shiftCode)
       .input('name', sql.NVarChar, name)
-      .input('startTime', sql.Time, startTime)
-      .input('endTime', sql.Time, endTime)
+      .input('startTime', sql.NVarChar, formattedStartTime)
+      .input('endTime', sql.NVarChar, formattedEndTime)
       .input('isNight', sql.Bit, isNightShift || 0)
       .input('isOT', sql.Bit, isOvertime || 0)
       .input('targetId', sql.Int, targetId || null)
       .input('userId', sql.Int, userId || null)
       .input('shiftDate', sql.Date, shiftDate)
       .query(`INSERT INTO Shifts (shiftCode, name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, status)
-               VALUES (@code, @name, @startTime, @endTime, @isNight, @isOT, @targetId, @userId, @shiftDate, 'scheduled')`);
+               VALUES (@code, @name, CAST(@startTime AS TIME), CAST(@endTime AS TIME), @isNight, @isOT, @targetId, @userId, @shiftDate, 'scheduled')`);
     
     if (userId) {
       await pool.request()
@@ -848,11 +1014,24 @@ app.put('/api/admin/shifts/:id', authMiddleware, adminMiddleware, async (req, re
   try {
     const { name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, status } = req.body;
     const pool = await getPool();
+    
+    const formatTime = (timeStr) => {
+      if (!timeStr) return null;
+      const parts = timeStr.split(':');
+      if (parts.length >= 2) {
+        return `${parts[0]}:${parts[1]}`;
+      }
+      return timeStr;
+    };
+
+    const formattedStartTime = startTime ? formatTime(startTime) : null;
+    const formattedEndTime = endTime ? formatTime(endTime) : null;
+
     await pool.request()
       .input('id', sql.Int, req.params.id)
       .input('name', sql.NVarChar, name || null)
-      .input('startTime', sql.Time, startTime || null)
-      .input('endTime', sql.Time, endTime || null)
+      .input('startTime', sql.NVarChar, formattedStartTime)
+      .input('endTime', sql.NVarChar, formattedEndTime)
       .input('isNight', sql.Bit, isNightShift !== undefined ? isNightShift : null)
       .input('isOT', sql.Bit, isOvertime !== undefined ? isOvertime : null)
       .input('targetId', sql.Int, targetId || null)
@@ -861,8 +1040,8 @@ app.put('/api/admin/shifts/:id', authMiddleware, adminMiddleware, async (req, re
       .input('status', sql.NVarChar, status || null)
       .query(`UPDATE Shifts 
                SET name = ISNULL(@name, name), 
-                   startTime = ISNULL(@startTime, startTime), 
-                   endTime = ISNULL(@endTime, endTime), 
+                   startTime = ISNULL(CAST(@startTime AS TIME), startTime), 
+                   endTime = ISNULL(CAST(@endTime AS TIME), endTime), 
                    isNightShift = ISNULL(@isNight, isNightShift), 
                    isOvertime = ISNULL(@isOT, isOvertime), 
                    targetId = ISNULL(@targetId, targetId), 
@@ -894,7 +1073,8 @@ app.get('/api/targets', authMiddleware, async (req, res) => {
     const pool = await getPool();
     const result = await pool.request().query('SELECT * FROM Targets WHERE status = \'active\' ORDER BY id ASC');
     const targets = result.recordset.map((t) => ({
-      id: t.targetCode,
+      id: t.id,
+      targetCode: t.targetCode,
       name: t.name,
       address: t.address || `${t.latitude}, ${t.longitude}`,
       lat: parseFloat(t.latitude),
@@ -950,12 +1130,16 @@ app.put('/api/targets/:id', authMiddleware, adminMiddleware, async (req, res) =>
     const { name, address, latitude, longitude, radiusMeters, ratePerHour } = req.body;
     const pool = await getPool();
     
-    const findResult = await pool.request()
-      .input('code', sql.NVarChar, req.params.id)
-      .query('SELECT id FROM Targets WHERE targetCode = @code');
+    const targetId = parseInt(req.params.id, 10);
+    if (isNaN(targetId)) {
+      return res.status(400).json({ error: 'Invalid target id' });
+    }
     
-    const targetId = findResult.recordset[0]?.id;
-    if (!targetId) {
+    const checkResult = await pool.request()
+      .input('id', sql.Int, targetId)
+      .query('SELECT id FROM Targets WHERE id = @id');
+    
+    if (!checkResult.recordset[0]) {
       return res.status(404).json({ error: 'Không tìm thấy mục tiêu' });
     }
     
@@ -986,12 +1170,16 @@ app.put('/api/targets/:id', authMiddleware, adminMiddleware, async (req, res) =>
 app.delete('/api/targets/:id', authMiddleware, adminMiddleware, async (req, res) => {
   try {
     const pool = await getPool();
-    const findResult = await pool.request()
-      .input('code', sql.NVarChar, req.params.id)
-      .query('SELECT id FROM Targets WHERE targetCode = @code');
+    const targetId = parseInt(req.params.id, 10);
+    if (isNaN(targetId)) {
+      return res.status(400).json({ error: 'Invalid target id' });
+    }
     
-    const targetId = findResult.recordset[0]?.id;
-    if (!targetId) {
+    const checkResult = await pool.request()
+      .input('id', sql.Int, targetId)
+      .query('SELECT id FROM Targets WHERE id = @id');
+    
+    if (!checkResult.recordset[0]) {
       return res.status(404).json({ error: 'Không tìm thấy mục tiêu' });
     }
     
@@ -1011,14 +1199,14 @@ app.get('/api/assignments', authMiddleware, adminMiddleware, async (req, res) =>
   try {
     const pool = await getPool();
     const result = await pool.request().query(`
-      SELECT a.userId, t.targetCode
+      SELECT a.userId, t.id AS targetId
       FROM TargetAssignments a
       JOIN Targets t ON a.targetId = t.id
       WHERE a.status = 'active'
     `);
     const assignments = {};
     for (const row of result.recordset) {
-      assignments[String(row.userId)] = row.targetCode;
+      assignments[String(row.userId)] = row.targetId;
     }
     res.json({ assignments });
   } catch (e) {
@@ -1031,7 +1219,7 @@ app.get('/api/assignments/me', authMiddleware, async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request().input('userId', sql.Int, req.user.id).query(`
-      SELECT TOP 1 t.targetCode, t.name, t.address, t.latitude, t.longitude, t.radiusMeters, t.ratePerHour
+      SELECT TOP 1 t.id, t.targetCode, t.name, t.address, t.latitude, t.longitude, t.radiusMeters, t.ratePerHour
       FROM TargetAssignments a
       JOIN Targets t ON a.targetId = t.id
       WHERE a.userId = @userId AND a.status = 'active'
@@ -1040,9 +1228,10 @@ app.get('/api/assignments/me', authMiddleware, async (req, res) => {
     const row = result.recordset[0];
     if (!row) return res.json({ assignedTargetId: null });
     res.json({
-      assignedTargetId: row.targetCode,
+      assignedTargetId: row.id,
       target: {
-        id: row.targetCode,
+        id: row.id,
+        targetCode: row.targetCode,
         name: row.name,
         address: row.address || `${row.latitude}, ${row.longitude}`,
         lat: parseFloat(row.latitude),
@@ -1059,12 +1248,15 @@ app.get('/api/assignments/me', authMiddleware, async (req, res) => {
 
 app.post('/api/assignments', authMiddleware, adminMiddleware, async (req, res) => {
   try {
+    console.log("📥 POST /api/assignments req.body:", req.body);
     const { userId, targetId } = req.body;
+    console.log("🔍 Parsed: userId =", userId, "(type:", typeof userId, "), targetId =", targetId, "(type:", typeof targetId, ")");
     if (!userId || !targetId) return res.status(400).json({ error: 'Missing userId or targetId' });
     const pool = await getPool();
     const targetResult = await pool.request()
-      .input('code', sql.NVarChar, targetId)
-      .query('SELECT id, name, address, latitude, longitude, radiusMeters FROM Targets WHERE targetCode = @code');
+      .input('id', sql.Int, targetId)
+      .query('SELECT id, targetCode, name, address, latitude, longitude, radiusMeters FROM Targets WHERE id = @id');
+    console.log("🎯 Target query result:", targetResult.recordset);
     const target = targetResult.recordset[0];
     if (!target) return res.status(404).json({ error: 'Target not found' });
     
@@ -1085,7 +1277,7 @@ app.post('/api/assignments', authMiddleware, adminMiddleware, async (req, res) =
       .input('userId', sql.Int, userId)
       .query('INSERT INTO Notifications (title, message, type, userId) VALUES (@title, @msg, @type, @userId)');
     
-    res.json({ message: 'Điều động thành công', assignedTargetId: targetId });
+    res.json({ message: 'Điều động thành công', assignedTargetId: target.id });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
