@@ -28,6 +28,8 @@ import {
 } from "lucide-react-native";
 import { API } from "@/constants/api";
 import { useNotification } from "@/providers/NotificationProvider";
+import TapImage from "@/components/TapImage";
+import { formatVietnamTime, getValidImageUri } from "@/utils/helpers";
 
 interface CheckInRecord {
   id: number;
@@ -93,12 +95,11 @@ export default function AdminCheckinHistoryScreen() {
         const data = await historyRes.json();
         console.log("✅ Check-in history received:", data.length);
         setHistory(data);
-      } else {
-        const errorText = await historyRes.text();
-        console.error("❌ Check-in history error:", historyRes.status, errorText);
       }
+      
     } catch (e) {
-      console.error("❌ Lỗi lấy dữ liệu:", e);
+      console.error("❌ Error fetching data:", e);
+      Alert.alert("Lỗi", "Không thể tải dữ liệu");
     } finally {
       setIsLoading(false);
       setIsLoadingEmployees(false);
@@ -111,361 +112,334 @@ export default function AdminCheckinHistoryScreen() {
     }, [fetchAllData])
   );
 
-  // Filter employees by search text
-  const filteredEmployees = useMemo(() => {
-    if (!searchText) return employees;
-    const searchLower = searchText.toLowerCase();
-    return employees.filter((e) => 
-      e.fullName.toLowerCase().includes(searchLower) || 
-      e.userCode.toLowerCase().includes(searchLower)
-    );
-  }, [employees, searchText]);
-
-  // Filter check-ins by selected employee
   const filteredHistory = useMemo(() => {
-    if (!selectedEmployeeId) return history;
-    return history.filter((h) => h.userId === selectedEmployeeId);
-  }, [history, selectedEmployeeId]);
+    let filtered = [...history];
+    if (selectedEmployeeId) {
+      filtered = filtered.filter(h => h.userId === selectedEmployeeId);
+    }
+    if (searchText) {
+      const search = searchText.toLowerCase();
+      filtered = filtered.filter(h => 
+        h.fullName?.toLowerCase().includes(search) ||
+        h.userCode?.toLowerCase().includes(search) ||
+        h.targetName?.toLowerCase().includes(search)
+      );
+    }
+    return filtered;
+  }, [history, selectedEmployeeId, searchText]);
 
-  const handleDelete = async (id: number) => {
-    Alert.alert("Xóa bản ghi chấm công", "Bạn có chắc chắn muốn xóa bản ghi này?", [
-      { text: "Hủy", style: "cancel" },
-      {
-        text: "Xóa",
-        style: "destructive",
-        onPress: async () => {
-          try {
-            const response = await fetch(API.ADMIN.CHECKIN_DELETE(id), {
-              method: "DELETE",
-              headers: { Authorization: `Bearer ${user?.token}` },
-            });
-            if (response.ok) {
-              showNotification({
-                title: "Xóa thành công",
-                message: "Đã xóa bản ghi chấm công",
-                type: "success",
+  const handleDeleteRecord = async (id: number) => {
+    Alert.alert(
+      "Xác nhận xóa",
+      "Bạn có chắc chắn muốn xóa bản ghi này?",
+      [
+        { text: "Hủy", style: "cancel" },
+        {
+          text: "Xóa",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              const res = await fetch(API.ADMIN.CHECKIN_DELETE(id), {
+                method: "DELETE",
+                headers: { Authorization: `Bearer ${user?.token}` },
               });
-              await fetchAllData();
+              if (res.ok) {
+                showNotification({ title: "Thành công", message: "Xóa bản ghi thành công", type: "success" });
+                await fetchAllData();
+              }
+            } catch {
+              Alert.alert("Lỗi", "Không thể xóa bản ghi");
             }
-          } catch (e) {
-            Alert.alert("Lỗi", "Xóa thất bại");
-          }
+          },
         },
-      },
-    ]);
-  };
-
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleString("vi-VN");
-  };
-
-  if (!isAdmin) {
-    return (
-      <View style={styles.container}>
-        <Text style={styles.unauthorizedText}>Không có quyền truy cập</Text>
-      </View>
+      ]
     );
-  }
+  };
 
-  const selectedEmployee = selectedEmployeeId 
-    ? employees.find((e) => e.id === selectedEmployeeId) 
-    : null;
+  const groupedByEmployee = useMemo(() => {
+    const groups: Record<number, CheckInRecord[]> = {};
+    filteredHistory.forEach(record => {
+      if (!groups[record.userId]) groups[record.userId] = [];
+      groups[record.userId].push(record);
+    });
+    return groups;
+  }, [filteredHistory]);
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
+    <View style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
           <ChevronLeft size={24} color={Colors.text} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Lịch sử chấm công</Text>
-        <View style={{ width: 48 }} />
-      </View>
-
-      {/* Search bar */}
-      <View style={styles.searchContainer}>
-        <Search size={20} color={Colors.textMuted} />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Tìm kiếm nhân viên..."
-          placeholderTextColor={Colors.textMuted}
-          value={searchText}
-          onChangeText={setSearchText}
-        />
-      </View>
-
-      {/* Employee list */}
-      <View style={styles.sectionContainer}>
-        <View style={styles.sectionHeader}>
-          <User size={18} color={Colors.secondary} />
-          <Text style={styles.sectionTitle}>
-            {selectedEmployee ? `Đang xem: ${selectedEmployee.fullName}` : "Chọn nhân viên để xem lịch sử"}
-          </Text>
+        <View>
+          <Text style={styles.headerTitle}>Lịch sử chấm công</Text>
         </View>
-        
-        {isLoadingEmployees ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="small" color={Colors.secondary} />
-            <Text style={styles.loadingText}>Đang tải danh sách nhân viên...</Text>
-          </View>
-        ) : filteredEmployees.length === 0 ? (
-          <View style={styles.emptyContainer}>
-            <User size={36} color={Colors.textMuted} />
-            <Text style={styles.emptyTitle}>Không tìm thấy</Text>
-            <Text style={styles.emptyText}>Không có nhân viên nào khớp với tìm kiếm</Text>
-          </View>
-        ) : (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.employeeScroll}>
-            {/* "All" option */}
+        <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}>
+          <Home size={24} color={Colors.text} />
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.searchSection}>
+        <View style={styles.searchInputWrapper}>
+          <Search size={16} color={Colors.textMuted} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Tìm kiếm nhân viên..."
+            placeholderTextColor={Colors.textMuted}
+            value={searchText}
+            onChangeText={setSearchText}
+          />
+        </View>
+      </View>
+
+      {isLoadingEmployees ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.secondary} />
+          <Text style={styles.loadingText}>Đang tải danh sách nhân viên...</Text>
+        </View>
+      ) : (
+        <ScrollView horizontal style={styles.employeeSelector} showsHorizontalScrollIndicator={false}>
+          <TouchableOpacity
+            style={[styles.empChip, !selectedEmployeeId && styles.empChipActive]}
+            onPress={() => setSelectedEmployeeId(null)}
+          >
+            <User size={14} color={!selectedEmployeeId ? "#fff" : Colors.textMuted} />
+            <Text style={[styles.empChipText, !selectedEmployeeId && { color: "#fff" }]}>
+              Tất cả
+            </Text>
+          </TouchableOpacity>
+          {employees.map((emp) => (
             <TouchableOpacity
-              style={[styles.employeeChip, !selectedEmployeeId && styles.employeeChipActive]}
-              onPress={() => setSelectedEmployeeId(null)}
+              key={`emp-chip-${emp.id}`}
+              style={[styles.empChip, selectedEmployeeId === emp.id && styles.empChipActive]}
+              onPress={() => setSelectedEmployeeId(selectedEmployeeId === emp.id ? null : emp.id)}
             >
-              <Filter size={16} color={!selectedEmployeeId ? "#fff" : Colors.secondary} />
-              <Text style={[styles.employeeChipText, !selectedEmployeeId && styles.employeeChipTextActive]}>
-                Tất cả
+              <User size={14} color={selectedEmployeeId === emp.id ? "#fff" : Colors.textMuted} />
+              <Text style={[styles.empChipText, selectedEmployeeId === emp.id && { color: "#fff" }]}>
+                {emp.fullName}
               </Text>
             </TouchableOpacity>
-            
-            {filteredEmployees.map((emp) => (
-              <TouchableOpacity
-                key={emp.id}
-                style={[
-                  styles.employeeChip,
-                  selectedEmployeeId === emp.id && styles.employeeChipActive
-                ]}
-                onPress={() => setSelectedEmployeeId(emp.id)}
-              >
-                <View style={[
-                  styles.employeeAvatar,
-                  selectedEmployeeId === emp.id && styles.employeeAvatarActive
-                ]}>
-                  <User size={14} color={selectedEmployeeId === emp.id ? Colors.secondary : Colors.text} />
-                </View>
-                <Text style={[
-                  styles.employeeChipText,
-                  selectedEmployeeId === emp.id && styles.employeeChipTextActive
-                ]}>
-                  {emp.fullName}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        )}
-      </View>
+          ))}
+        </ScrollView>
+      )}
 
-      {/* Check-in history */}
-      <View style={styles.historySection}>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
         {isLoading ? (
           <View style={styles.loadingContainer}>
             <ActivityIndicator size="large" color={Colors.secondary} />
             <Text style={styles.loadingText}>Đang tải lịch sử...</Text>
           </View>
         ) : filteredHistory.length === 0 ? (
-          <View style={styles.emptyContainer}>
+          <View style={styles.emptyState}>
             <Clock size={48} color={Colors.textMuted} />
-            <Text style={styles.emptyTitle}>Chưa có dữ liệu</Text>
-            <Text style={styles.emptyText}>
-              {selectedEmployee 
-                ? `${selectedEmployee.fullName} chưa chấm công lần nào` 
-                : "Chưa có bản ghi chấm công nào"}
-            </Text>
+            <Text style={styles.emptyText}>Chưa có bản ghi chấm công</Text>
           </View>
         ) : (
-          filteredHistory.map((record) => (
-            <View key={record.id} style={styles.card}>
-              <View style={styles.cardHeader}>
-                <View style={styles.userInfo}>
-                  <View style={styles.userAvatar}>
-                    <User size={20} color="#fff" />
+          Object.entries(groupedByEmployee).map(([userIdStr, records]) => {
+            const userId = parseInt(userIdStr, 10);
+            const emp = employees.find(e => e.id === userId);
+            return (
+              <View key={`emp-section-${userId}`} style={styles.employeeSection}>
+                <View style={styles.employeeHeader}>
+                  <View style={styles.empInfo}>
+                    <View style={styles.avatar}>
+                      <User size={20} color="#fff" />
+                    </View>
+                    <View>
+                      <Text style={styles.empName}>{emp?.fullName}</Text>
+                      <Text style={styles.empCode}>{emp?.userCode}</Text>
+                    </View>
                   </View>
-                  <View>
-                    <Text style={styles.userName}>{record.fullName}</Text>
-                    <Text style={styles.userCode}>{record.userCode}</Text>
-                  </View>
                 </View>
-                <TouchableOpacity onPress={() => handleDelete(record.id)} style={styles.deleteBtn}>
-                  <Trash2 size={18} color={Colors.danger} />
-                </TouchableOpacity>
+                {records.map((record) => {
+                  const CheckIcon = record.checkType === "checkin" ? CheckCircle : XCircle;
+                  const checkColor = record.checkType === "checkin" ? Colors.secondary : Colors.danger;
+                  const imageUri = getValidImageUri(record.photoUri);
+                  return (
+                    <View key={`record-${record.id}-${record.checkTime}`} style={styles.card}>
+                      <View style={styles.cardHeader}>
+                        <View style={[styles.typeBadge, { backgroundColor: `${checkColor}15` }]}>
+                          <CheckIcon size={16} color={checkColor} />
+                          <Text style={[styles.typeText, { color: checkColor }]}>
+                            {record.checkType === "checkin" ? "Vào ca" : "Ra ca"}
+                          </Text>
+                        </View>
+                        <TouchableOpacity onPress={() => handleDeleteRecord(record.id)}>
+                          <Trash2 size={16} color={Colors.danger} />
+                        </TouchableOpacity>
+                      </View>
+                      <Text style={styles.timeText}>{formatVietnamTime(record.checkTime)}</Text>
+                      <View style={styles.row}>
+                        <MapPin size={14} color={Colors.textMuted} />
+                        <Text style={styles.rowText}>{record.targetName}</Text>
+                      </View>
+                      <View style={styles.row}>
+                        <MapPin size={14} color={Colors.textMuted} />
+                        <Text style={styles.rowText}>
+                          {record.latitude.toFixed(6)}, {record.longitude.toFixed(6)} · {Math.round(record.distanceMeters)}m
+                        </Text>
+                      </View>
+                      <View style={styles.statusRow}>
+                        {record.isInsideGeofence && (
+                          <View style={styles.statusBadge}>
+                            <CheckCircle size={12} color={Colors.secondary} />
+                            <Text style={[styles.statusText, { color: Colors.secondary }]}>Trong vùng</Text>
+                          </View>
+                        )}
+                        {record.faceVerified && (
+                          <View style={styles.statusBadge}>
+                            <CheckCircle size={12} color={Colors.secondary} />
+                            <Text style={[styles.statusText, { color: Colors.secondary }]}>Xác thực khuôn mặt ✓</Text>
+                          </View>
+                        )}
+                      </View>
+                      {imageUri ? (
+                        <View style={styles.photoSection}>
+                          <View style={styles.photoHeader}>
+                            <Camera size={16} color={Colors.textMuted} />
+                            <Text style={styles.photoLabel}>Ảnh chụp lúc chấm công</Text>
+                          </View>
+                          <TapImage
+                            uri={record.photoUri}
+                            style={styles.photo}
+                            showZoomHint
+                            label="Ảnh chấm công"
+                          />
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })}
               </View>
-
-              <View style={styles.cardMeta}>
-                <View style={[
-                  styles.typeIcon,
-                  record.checkType === "checkin" ? styles.checkInIcon : styles.checkOutIcon
-                ]}>
-                  {record.checkType === "checkin" ? (
-                    <CheckCircle size={18} color="#fff" />
-                  ) : (
-                    <XCircle size={18} color="#fff" />
-                  )}
-                </View>
-                <View style={styles.metaInfo}>
-                  <Text style={styles.typeText}>
-                    {record.checkType === "checkin" ? "Vào ca" : "Ra ca"}
-                  </Text>
-                  <Text style={styles.timeText}>{formatDate(record.checkTime)}</Text>
-                </View>
-              </View>
-
-              <View style={styles.detailRow}>
-                <MapPin size={16} color={Colors.textMuted} />
-                <Text style={styles.detailText}>{record.targetName}</Text>
-              </View>
-
-              <View style={styles.detailRow}>
-                <MapPin size={16} color={Colors.textMuted} />
-                <Text style={styles.detailText}>
-                  {record.latitude.toFixed(6)}, {record.longitude.toFixed(6)} · {record.distanceMeters}m
-                </Text>
-              </View>
-
-              <View style={styles.statusRow}>
-                <Text style={[
-                  styles.statusText,
-                  record.isInsideGeofence ? styles.successStatus : styles.dangerStatus
-                ]}>
-                  {record.isInsideGeofence ? "Trong vùng" : "Ngoài vùng"}
-                </Text>
-                <Text style={[
-                  styles.statusText,
-                  record.faceVerified ? styles.successStatus : styles.dangerStatus
-                ]}>
-                  {record.faceVerified ? "Xác thực khuôn mặt ✓" : "Xác thực khuôn mặt ✗"}
-                </Text>
-              </View>
-
-              {record.photoUri && (
-                <View style={styles.photoSection}>
-                  <View style={styles.photoHeader}>
-                    <Camera size={16} color={Colors.textMuted} />
-                    <Text style={styles.photoLabel}>Ảnh chụp lúc chấm công</Text>
-                  </View>
-                  <Image source={{ uri: record.photoUri }} style={styles.photo} resizeMode="cover" />
-                </View>
-              )}
-            </View>
-          ))
+            );
+          })
         )}
-      </View>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.primary },
-  scroll: { paddingBottom: 24 },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingTop: 40, paddingBottom: 12 },
-  iconBtn: { padding: 6 },
-  headerTitle: { fontSize: 18, fontWeight: "800", color: Colors.text },
-  unauthorizedText: { color: Colors.danger, fontSize: 16 },
-  
-  searchContainer: {
+  header: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingTop: 52,
+    paddingBottom: 12,
+  },
+  headerTitle: { fontSize: 20, fontWeight: "800", color: Colors.text },
+  iconBtn: { padding: 8 },
+  searchSection: { paddingHorizontal: 16, marginBottom: 12 },
+  searchInputWrapper: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
     backgroundColor: Colors.surface,
     borderRadius: 12,
-    marginHorizontal: 16,
-    marginBottom: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: Colors.text,
-  },
-  
-  sectionContainer: {
-    marginHorizontal: 16,
-    marginBottom: 16,
-  },
-  sectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 12,
-  },
-  sectionTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: Colors.text,
-  },
-  
-  employeeScroll: {
-    paddingRight: 16,
-  },
-  employeeChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: 20,
-    backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.border,
-    marginRight: 8,
   },
-  employeeChipActive: {
+  searchInput: { flex: 1, color: Colors.text, fontSize: 14 },
+  employeeSelector: { paddingHorizontal: 16, marginBottom: 12, maxHeight: 48 },
+  empChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: Colors.surface,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    marginRight: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  empChipActive: {
     backgroundColor: Colors.secondary,
     borderColor: Colors.secondary,
   },
-  employeeAvatar: {
-    width: 28,
-    height: 28,
+  empChipText: { fontSize: 13, fontWeight: "700", color: Colors.text },
+  scroll: { flex: 1 },
+  scrollContent: { paddingHorizontal: 16, paddingBottom: 32 },
+  loadingContainer: { paddingVertical: 48, alignItems: "center" },
+  loadingText: { color: Colors.textMuted, marginTop: 12 },
+  emptyState: { alignItems: "center", paddingVertical: 48 },
+  emptyText: { color: Colors.textMuted, marginTop: 12, fontSize: 15 },
+  employeeSection: { marginBottom: 20 },
+  employeeHeader: { marginBottom: 8 },
+  empInfo: { flexDirection: "row", alignItems: "center", gap: 12 },
+  avatar: {
+    width: 48,
+    height: 48,
     borderRadius: 14,
-    backgroundColor: Colors.surfaceLight,
+    backgroundColor: Colors.secondary,
     alignItems: "center",
     justifyContent: "center",
   },
-  employeeAvatarActive: {
-    backgroundColor: "#fff",
+  empName: { fontSize: 16, fontWeight: "800", color: Colors.text },
+  empCode: { fontSize: 13, color: Colors.textMuted },
+  card: {
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
   },
-  employeeChipText: {
-    fontSize: 13,
-    fontWeight: "600",
+  cardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 10,
+  },
+  typeBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+  },
+  typeText: { fontSize: 13, fontWeight: "800" },
+  timeText: {
+    fontSize: 15,
+    fontWeight: "700",
     color: Colors.text,
+    marginBottom: 8,
   },
-  employeeChipTextActive: {
-    color: "#fff",
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 6,
   },
-  
-  historySection: {
-    paddingHorizontal: 16,
+  rowText: { fontSize: 13, color: Colors.textMuted, flexShrink: 1 },
+  statusRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+    marginTop: 6,
   },
-  
-  loadingContainer: { padding: 48, alignItems: "center" },
-  loadingText: { color: Colors.textMuted, marginTop: 12 },
-  emptyContainer: { padding: 48, alignItems: "center" },
-  emptyTitle: { fontSize: 18, fontWeight: "700", color: Colors.text, marginTop: 12 },
-  emptyText: { fontSize: 14, color: Colors.textMuted, textAlign: "center", marginTop: 8, lineHeight: 20 },
-  
-  card: { backgroundColor: Colors.surface, borderRadius: 16, marginTop: 12, padding: 16, borderWidth: 1, borderColor: Colors.border },
-  cardHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 },
-  userInfo: { flexDirection: "row", alignItems: "center", gap: 12 },
-  userAvatar: { width: 40, height: 40, borderRadius: 10, backgroundColor: Colors.secondary, alignItems: "center", justifyContent: "center" },
-  userName: { fontSize: 15, fontWeight: "700", color: Colors.text },
-  userCode: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
-  deleteBtn: { padding: 8 },
-  cardMeta: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: Colors.border },
-  typeIcon: { width: 36, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center" },
-  checkInIcon: { backgroundColor: Colors.success },
-  checkOutIcon: { backgroundColor: Colors.accent },
-  metaInfo: { flex: 1 },
-  typeText: { fontSize: 15, fontWeight: "700", color: Colors.text },
-  timeText: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
-  detailRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
-  detailText: { fontSize: 13, color: Colors.textMuted, flex: 1 },
-  statusRow: { flexDirection: "row", gap: 12, marginTop: 12 },
-  statusText: { fontSize: 12, fontWeight: "600" },
-  successStatus: { color: Colors.success },
-  dangerStatus: { color: Colors.danger },
-  photoSection: { marginTop: 12, borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: 12 },
-  photoHeader: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
+  statusBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  statusText: { fontSize: 12, fontWeight: "700" },
+  photoSection: { marginTop: 12 },
+  photoHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 8,
+  },
   photoLabel: { fontSize: 12, color: Colors.textMuted, fontWeight: "600" },
-  photo: { width: "100%", height: 200, borderRadius: 12 },
+  photo: {
+    width: "100%",
+    height: 240,
+    borderRadius: 12,
+  },
 });

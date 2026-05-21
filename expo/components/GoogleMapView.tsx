@@ -1,5 +1,5 @@
-import React, { useMemo } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { WebView } from "react-native-webview";
 
 export interface MapMarker {
@@ -20,6 +20,9 @@ interface GoogleMapViewProps {
   centerLng?: number;
   zoom?: number;
   height?: number | string;
+  mapType?: "default" | "satellite" | "terrain";
+  mapTypeControls?: boolean;
+  searchEnabled?: boolean;
   /** When user taps the map, returns lat/lng. Used for "ghim vị trí" */
   onMapPress?: (lat: number, lng: number) => void;
   /** When user taps a marker by id */
@@ -38,10 +41,22 @@ export default function GoogleMapView({
   centerLng,
   zoom = 13,
   height = 320,
+  mapType,
+  mapTypeControls = false,
+  searchEnabled = false,
   onMapPress,
   onMarkerPress,
   style,
 }: GoogleMapViewProps) {
+  const webRef = useRef<WebView>(null);
+  const [internalMapType, setInternalMapType] = useState<"default" | "satellite" | "terrain">("default");
+  const effectiveMapType = mapType ?? internalMapType;
+  const [query, setQuery] = useState("");
+  const [isSearching, setIsSearching] = useState(false);
+  const [results, setResults] = useState<Array<{ display_name: string; lat: string; lon: string }>>([]);
+
+  const lyrs = effectiveMapType === "satellite" ? "s" : effectiveMapType === "terrain" ? "p" : "m";
+
   const center = useMemo(() => {
     if (centerLat != null && centerLng != null) return { lat: centerLat, lng: centerLng };
     if (markers.length > 0) {
@@ -71,7 +86,24 @@ export default function GoogleMapView({
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
   var map = L.map('map',{zoomControl:true,attributionControl:false}).setView([${center.lat},${center.lng}], ${zoom});
-  L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',{maxZoom:20,subdomains:['mt0','mt1','mt2','mt3']}).addTo(map);
+  var tile = L.tileLayer('https://mt1.google.com/vt/lyrs=${lyrs}&x={x}&y={y}&z={z}',{maxZoom:20,subdomains:['mt0','mt1','mt2','mt3']}).addTo(map);
+  var tempMarker = null;
+  function setMapType(lyrs){
+    try{
+      if(tile){map.removeLayer(tile);}
+      tile = L.tileLayer('https://mt1.google.com/vt/lyrs='+lyrs+'&x={x}&y={y}&z={z}',{maxZoom:20,subdomains:['mt0','mt1','mt2','mt3']}).addTo(map);
+    }catch(e){}
+  }
+  function setView(lat,lng,z){
+    try{ map.setView([lat,lng], z || map.getZoom()); }catch(e){}
+  }
+  function setTempMarker(lat,lng,title){
+    try{
+      if(tempMarker){map.removeLayer(tempMarker); tempMarker=null;}
+      tempMarker = L.marker([lat,lng]).addTo(map);
+      if(title){tempMarker.bindTooltip(title,{permanent:false,direction:'top'}).openTooltip();}
+    }catch(e){}
+  }
   var data = ${markersJson};
   data.forEach(function(m){
     var color = m.color || '#00C897';
@@ -100,9 +132,20 @@ export default function GoogleMapView({
     var bounds = L.latLngBounds(data.map(function(d){return [d.lat,d.lng];}));
     map.fitBounds(bounds,{padding:[40,40]});
   }
+
+  function onNativeMessage(raw){
+    try{
+      var msg = JSON.parse(raw);
+      if(msg.type==='setMapType' && msg.lyrs){ setMapType(msg.lyrs); }
+      if(msg.type==='setView' && msg.lat!=null && msg.lng!=null){ setView(msg.lat,msg.lng,msg.zoom); }
+      if(msg.type==='tempMarker' && msg.lat!=null && msg.lng!=null){ setTempMarker(msg.lat,msg.lng,msg.title||''); }
+    }catch(e){}
+  }
+  document.addEventListener('message', function(e){ onNativeMessage(e.data); });
+  window.addEventListener('message', function(e){ if(typeof e.data==='string'){ onNativeMessage(e.data); } });
 </script>
 </body></html>`;
-  }, [markers, center, zoom]);
+  }, [markers, center, zoom, lyrs]);
 
   const handleMessage = (raw: string) => {
     try {
@@ -116,8 +159,50 @@ export default function GoogleMapView({
     } catch {}
   };
 
+  useEffect(() => {
+    if (mapType != null) return;
+    setInternalMapType("default");
+  }, [mapType]);
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const msg = JSON.stringify({ type: "setMapType", lyrs });
+    webRef.current?.postMessage(msg);
+  }, [lyrs]);
+
+  const doSearch = useCallback(async () => {
+    const q = query.trim();
+    if (!q) return;
+    try {
+      setIsSearching(true);
+      setResults([]);
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&q=${encodeURIComponent(q)}`;
+      const res = await fetch(url);
+      const data = await res.json();
+      setResults(Array.isArray(data) ? data : []);
+    } catch {
+      setResults([]);
+    } finally {
+      setIsSearching(false);
+    }
+  }, [query]);
+
+  const selectResult = useCallback((r: { display_name: string; lat: string; lon: string }) => {
+    const lat = Number(r.lat);
+    const lng = Number(r.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    setResults([]);
+    const title = r.display_name?.split(",")?.[0] ?? "Vị trí";
+    if (Platform.OS === "web") {
+      window.parent && window.parent.postMessage(JSON.stringify({ type: "setView", lat, lng, zoom: 16 }), "*");
+    } else {
+      webRef.current?.postMessage(JSON.stringify({ type: "setView", lat, lng, zoom: 16 }));
+      webRef.current?.postMessage(JSON.stringify({ type: "tempMarker", lat, lng, title }));
+    }
+  }, []);
+
   if (Platform.OS === "web") {
-    React.useEffect(() => {
+    useEffect(() => {
       const fn = (e: MessageEvent) => {
         if (typeof e.data === "string") handleMessage(e.data);
       };
@@ -134,6 +219,7 @@ export default function GoogleMapView({
   return (
     <View style={[styles.container, { height }, style]}>
       <WebView
+        ref={webRef}
         originWhitelist={["*"]}
         source={{ html }}
         style={styles.webview}
@@ -141,11 +227,87 @@ export default function GoogleMapView({
         javaScriptEnabled
         domStorageEnabled
       />
+      {(mapTypeControls || searchEnabled) && (
+        <View pointerEvents="box-none" style={styles.overlay}>
+          {searchEnabled && (
+            <View style={styles.searchWrap}>
+              <View style={styles.searchRow}>
+                <TextInput
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder="Tìm kiếm vị trí..."
+                  placeholderTextColor="rgba(255,255,255,0.7)"
+                  style={styles.searchInput}
+                  returnKeyType="search"
+                  onSubmitEditing={doSearch}
+                />
+                <TouchableOpacity style={styles.searchBtn} onPress={doSearch} disabled={isSearching}>
+                  <Text style={styles.searchBtnText}>{isSearching ? "..." : "Tìm"}</Text>
+                </TouchableOpacity>
+              </View>
+              {results.length > 0 && (
+                <View style={styles.searchResults}>
+                  {results.map((r) => (
+                    <TouchableOpacity key={`${r.lat},${r.lon}`} style={styles.searchItem} onPress={() => selectResult(r)}>
+                      <Text style={styles.searchItemText} numberOfLines={2}>{r.display_name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+          {mapTypeControls && (
+            <View style={styles.typeRow}>
+              <TypeBtn
+                label="Mặc định"
+                active={effectiveMapType === "default"}
+                onPress={() => (mapType == null ? setInternalMapType("default") : undefined)}
+                disabled={mapType != null}
+              />
+              <TypeBtn
+                label="Vệ tinh"
+                active={effectiveMapType === "satellite"}
+                onPress={() => (mapType == null ? setInternalMapType("satellite") : undefined)}
+                disabled={mapType != null}
+              />
+              <TypeBtn
+                label="Địa hình"
+                active={effectiveMapType === "terrain"}
+                onPress={() => (mapType == null ? setInternalMapType("terrain") : undefined)}
+                disabled={mapType != null}
+              />
+            </View>
+          )}
+        </View>
+      )}
     </View>
+  );
+}
+
+function TypeBtn({ label, active, onPress, disabled }: { label: string; active: boolean; onPress: () => void; disabled?: boolean }) {
+  return (
+    <TouchableOpacity style={[styles.typeBtn, active && styles.typeBtnActive, disabled && styles.typeBtnDisabled]} onPress={onPress} disabled={disabled}>
+      <Text style={[styles.typeText, active && styles.typeTextActive]}>{label}</Text>
+    </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   container: { width: "100%", borderRadius: 14, overflow: "hidden", backgroundColor: "#0A1628" },
   webview: { flex: 1, backgroundColor: "transparent" },
+  overlay: { position: "absolute", top: 10, left: 10, right: 10 },
+  typeRow: { flexDirection: "row", gap: 8, alignSelf: "flex-start", marginTop: 10 },
+  typeBtn: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, backgroundColor: "rgba(0,0,0,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)" },
+  typeBtnActive: { backgroundColor: "rgba(0,200,151,0.22)", borderColor: "rgba(0,200,151,0.6)" },
+  typeBtnDisabled: { opacity: 0.7 },
+  typeText: { color: "rgba(255,255,255,0.85)", fontSize: 12, fontWeight: "700" as const },
+  typeTextActive: { color: "#fff" },
+  searchWrap: { width: "100%" },
+  searchRow: { flexDirection: "row", gap: 8 },
+  searchInput: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, color: "#fff", fontSize: 14, fontWeight: "600" as const },
+  searchBtn: { paddingHorizontal: 14, borderRadius: 12, backgroundColor: "rgba(0,200,151,0.85)", alignItems: "center", justifyContent: "center" },
+  searchBtnText: { color: "#fff", fontSize: 13, fontWeight: "800" as const },
+  searchResults: { marginTop: 8, backgroundColor: "rgba(0,0,0,0.7)", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)", borderRadius: 12, overflow: "hidden" },
+  searchItem: { paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.08)" },
+  searchItemText: { color: "#fff", fontSize: 12, fontWeight: "600" as const },
 });

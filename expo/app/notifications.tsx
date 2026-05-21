@@ -24,6 +24,9 @@ import {
   MapPin,
   KeyRound,
   XCircle,
+  Target,
+  AlertTriangle,
+  UserCheck,
 } from "lucide-react-native";
 
 export default function NotificationsScreen() {
@@ -31,7 +34,11 @@ export default function NotificationsScreen() {
   const { user } = useAuth();
   const { notifications, markNotificationRead, clearNotifications } = useSharedData();
 
-  const items = notifications.filter((n) => n.toUserId === user?.id);
+  const items = notifications.filter((n) => 
+    n.toUserId == user?.id || 
+    (n.toUserId === "admin" && (user?.role === "admin" || user?.role === "leader")) ||
+    n.toUserId === "all"
+  );
 
   const handlePress = (id: string, route?: string) => {
     markNotificationRead(id);
@@ -63,6 +70,12 @@ export default function NotificationsScreen() {
       case "equipment": return <Package size={18} color="#EC4899" />;
       case "salary": return <Wallet size={18} color="#10B981" />;
       case "shift": return <CalendarCheck size={18} color="#3B82F6" />;
+      case "target": return <Target size={18} color="#F59E0B" />;
+      case "inventory": return <Package size={18} color="#EC4899" />;
+      case "equipment_report": return <AlertTriangle size={18} color="#F97316" />;
+      case "registration": return <UserCheck size={18} color="#06B6D4" />;
+      case "leave_request": return <CalendarCheck size={18} color="#3B82F6" />;
+      case "password_reset_request": return <KeyRound size={18} color="#06B6D4" />;
       default: return <Bell size={18} color={Colors.secondary} />;
     }
   };

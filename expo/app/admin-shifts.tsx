@@ -27,9 +27,18 @@ import {
   Target,
   User,
   Shield,
+  ChevronDown,
 } from "lucide-react-native";
 import { API } from "@/constants/api";
 import { notify } from "@/utils/notify";
+import VnCalendarPicker from "@/components/VnCalendarPicker";
+import {
+  addDaysToDateKey,
+  formatDateKeyDisplay,
+  formatSqlTime,
+  getVietnamTodayKey,
+  parseShiftDateKey,
+} from "@/utils/dateTime";
 
 interface TargetFromAPI {
   id: number;
@@ -81,7 +90,7 @@ export default function AdminShiftsScreen() {
   const [users, setUsers] = useState<EmployeeFromAPI[]>([]);
   const [targets, setTargets] = useState<TargetFromAPI[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState(getVietnamTodayKey());
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ShiftFromAPI | null>(null);
     const [form, setForm] = useState({
@@ -92,10 +101,12 @@ export default function AdminShiftsScreen() {
     isOvertime: false,
     targetId: null as number | null,
     userId: null as number | null,
-    shiftDate: new Date().toISOString().split('T')[0],
+    shiftDate: getVietnamTodayKey(),
     status: "scheduled" as "scheduled" | "confirmed",
   });
   const [isSaving, setIsSaving] = useState(false);
+  const [listCalendarVisible, setListCalendarVisible] = useState(false);
+  const [formCalendarVisible, setFormCalendarVisible] = useState(false);
 
   const fetchData = useCallback(async () => {
     try {
@@ -112,7 +123,15 @@ export default function AdminShiftsScreen() {
         }),
       ]);
       
-      if (shiftsRes.ok) setShifts(await shiftsRes.json());
+      if (shiftsRes.ok) {
+        const raw: ShiftFromAPI[] = await shiftsRes.json();
+        const seen = new Set<number>();
+        setShifts(raw.filter((s) => {
+          if (seen.has(s.id)) return false;
+          seen.add(s.id);
+          return true;
+        }));
+      }
       if (usersRes.ok) setUsers((await usersRes.json()).filter((u: EmployeeFromAPI) => u.role !== "admin"));
       if (targetsRes.ok) setTargets(await targetsRes.json());
     } catch (e) {
@@ -126,6 +145,8 @@ export default function AdminShiftsScreen() {
     useCallback(() => {
       if (!isAdmin && !isLeader) return;
       fetchData();
+      const poll = setInterval(fetchData, 12000);
+      return () => clearInterval(poll);
     }, [isAdmin, isLeader, fetchData])
   );
 
@@ -159,24 +180,6 @@ export default function AdminShiftsScreen() {
     return timeStr.split(":").slice(0, 2).join(":");
   };
 
-  const formatDateForDisplay = (dateStr: string): string => {
-    if (!dateStr) return "";
-    const date = new Date(dateStr + "T00:00:00");
-    const day = String(date.getDate()).padStart(2, '0');
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const year = date.getFullYear();
-    return `${day}/${month}/${year}`;
-  };
-
-  const formatDateForInput = (dateStr: string): string => {
-    if (!dateStr) return "";
-    const date = new Date(dateStr + "T00:00:00");
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
-
   const openEdit = (s: ShiftFromAPI) => {
     setForm({
       name: s.name,
@@ -186,7 +189,7 @@ export default function AdminShiftsScreen() {
       isOvertime: s.isOvertime,
       targetId: s.targetId ? s.targetId : null,
       userId: s.userId,
-      shiftDate: formatDateForInput(s.shiftDate),
+      shiftDate: parseShiftDateKey(s.shiftDate),
       status: s.status as "scheduled" | "confirmed",
     });
     setEditing(s);
@@ -239,7 +242,6 @@ export default function AdminShiftsScreen() {
   };
 
   const handleDelete = (s: ShiftFromAPI) => {
-    if (!isAdmin) return;
     Alert.alert("Xóa ca làm", `Xác nhận xóa ca ${s.name} của ${s.fullName || "chưa phân công"}?`, [
       { text: "Hủy", style: "cancel" },
       {
@@ -264,17 +266,8 @@ export default function AdminShiftsScreen() {
     ]);
   };
 
-  const previousDay = () => {
-    const prev = new Date(selectedDate);
-    prev.setDate(prev.getDate() - 1);
-    setSelectedDate(prev.toISOString().split('T')[0]);
-  };
-
-  const nextDay = () => {
-    const next = new Date(selectedDate);
-    next.setDate(next.getDate() + 1);
-    setSelectedDate(next.toISOString().split('T')[0]);
-  };
+  const previousDay = () => setSelectedDate(addDaysToDateKey(selectedDate, -1));
+  const nextDay = () => setSelectedDate(addDaysToDateKey(selectedDate, 1));
 
   return (
     <View style={styles.container}>
@@ -283,7 +276,7 @@ export default function AdminShiftsScreen() {
         <Text style={styles.headerTitle}>Quản lý lịch làm</Text>
         <View style={{ flexDirection: "row", gap: 4 }}>
           <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}><Home size={22} color={Colors.text} /></TouchableOpacity>
-          {isAdmin && <TouchableOpacity onPress={openCreate} style={styles.iconBtn}><Plus size={24} color={Colors.secondary} /></TouchableOpacity>}
+          {(isAdmin || isLeader) && <TouchableOpacity onPress={openCreate} style={styles.iconBtn}><Plus size={24} color={Colors.secondary} /></TouchableOpacity>}
         </View>
       </View>
 
@@ -291,7 +284,9 @@ export default function AdminShiftsScreen() {
         <TouchableOpacity style={styles.dateBtn} onPress={previousDay}>
           <ChevronLeft size={20} color={Colors.text} />
         </TouchableOpacity>
-        <Text style={styles.dateText}>{formatDateForDisplay(selectedDate)}</Text>
+        <TouchableOpacity onPress={() => setListCalendarVisible(true)}>
+          <Text style={styles.dateText}>{formatDateKeyDisplay(selectedDate)}</Text>
+        </TouchableOpacity>
         <TouchableOpacity style={styles.dateBtn} onPress={nextDay}>
           <ChevronLeft size={20} color={Colors.text} style={{ transform: [{ rotate: "180deg" }] }} />
         </TouchableOpacity>
@@ -312,7 +307,7 @@ export default function AdminShiftsScreen() {
           </View>
         ) : (
           shifts.map((s) => (
-            <View key={s.id} style={styles.card}>
+            <View key={`shift-card-${s.id}`} style={styles.card}>
               <View style={styles.cardHeader}>
                 <View style={[styles.iconCircle, s.isNightShift && { backgroundColor: "rgba(0,0,0,0.1)" }]}>
                   <Clock size={18} color={s.isNightShift ? "#000" : Colors.secondary} />
@@ -326,7 +321,7 @@ export default function AdminShiftsScreen() {
                 </View>
               </View>
               <View style={styles.infoGrid}>
-                <Info icon={<Clock size={14} color={Colors.textMuted} />} label="Giờ" value={`${s.startTime} - ${s.endTime}`} />
+                <Info icon={<Clock size={14} color={Colors.textMuted} />} label="Giờ" value={`${formatSqlTime(s.startTime)} - ${formatSqlTime(s.endTime)}`} />
                 <Info icon={<Target size={14} color={Colors.textMuted} />} label="Địa điểm" value={s.targetName || "Chưa chọn"} />
                 <Info icon={<User size={14} color={Colors.textMuted} />} label="Nhân viên" value={s.fullName || s.userCode || "Chưa phân công"} />
               </View>
@@ -335,12 +330,10 @@ export default function AdminShiftsScreen() {
                   <Edit3 size={14} color={Colors.secondary} />
                   <Text style={[styles.actionText, { color: Colors.secondary }]}>Sửa</Text>
                 </TouchableOpacity>
-                {isAdmin && (
-                  <TouchableOpacity style={styles.actionBtn} onPress={() => handleDelete(s)}>
-                    <Trash2 size={14} color={Colors.danger} />
-                    <Text style={[styles.actionText, { color: Colors.danger }]}>Xóa</Text>
-                  </TouchableOpacity>
-                )}
+                <TouchableOpacity style={styles.actionBtn} onPress={() => handleDelete(s)}>
+                  <Trash2 size={14} color={Colors.danger} />
+                  <Text style={[styles.actionText, { color: Colors.danger }]}>Xóa</Text>
+                </TouchableOpacity>
               </View>
             </View>
           ))
@@ -373,7 +366,12 @@ export default function AdminShiftsScreen() {
                 <Field label="Giờ bắt đầu" value={form.startTime} onChange={(v) => setForm({ ...form, startTime: v })} />
                 <Field label="Giờ kết thúc" value={form.endTime} onChange={(v) => setForm({ ...form, endTime: v })} />
               </View>
-              <Field label="Ngày làm (YYYY-MM-DD)" value={form.shiftDate} onChange={(v) => setForm({ ...form, shiftDate: v })} />
+              <Text style={styles.fieldLabel}>Ngày làm</Text>
+              <TouchableOpacity style={styles.datePickerBtn} onPress={() => setFormCalendarVisible(true)}>
+                <Calendar size={18} color={Colors.secondary} />
+                <Text style={styles.datePickerText}>{formatDateKeyDisplay(form.shiftDate)}</Text>
+                <ChevronDown size={18} color={Colors.textMuted} />
+              </TouchableOpacity>
               
               <Text style={styles.fieldLabel}>Địa điểm</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
@@ -385,7 +383,7 @@ export default function AdminShiftsScreen() {
                 </TouchableOpacity>
                 {targets.map((t) => (
                   <TouchableOpacity
-                    key={t.id}
+                    key={`shift-target-${t.id}`}
                     style={[styles.chip, form.targetId === t.id && styles.chipActive]}
                     onPress={() => setForm({ ...form, targetId: t.id })}
                   >
@@ -404,7 +402,7 @@ export default function AdminShiftsScreen() {
                 </TouchableOpacity>
                 {users.map((u) => (
                   <TouchableOpacity
-                    key={u.id}
+                    key={`shift-user-${u.id}`}
                     style={[styles.chip, form.userId === u.id && styles.chipActive]}
                     onPress={() => setForm({ ...form, userId: u.id })}
                   >
@@ -435,6 +433,21 @@ export default function AdminShiftsScreen() {
           </View>
         </View>
       </Modal>
+
+      <VnCalendarPicker
+        visible={listCalendarVisible}
+        value={selectedDate}
+        title="Chọn ngày xem lịch"
+        onClose={() => setListCalendarVisible(false)}
+        onSelect={(key) => setSelectedDate(key)}
+      />
+      <VnCalendarPicker
+        visible={formCalendarVisible}
+        value={form.shiftDate}
+        title="Chọn ngày làm"
+        onClose={() => setFormCalendarVisible(false)}
+        onSelect={(key) => setForm({ ...form, shiftDate: key })}
+      />
     </View>
   );
 }
@@ -490,6 +503,18 @@ const styles = StyleSheet.create({
   modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderBottomWidth: 1, borderBottomColor: Colors.border },
   modalTitle: { fontSize: 16, fontWeight: "800" as const, color: Colors.text },
   fieldLabel: { fontSize: 12, color: Colors.textMuted, marginTop: 4 },
+  datePickerBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: Colors.surfaceLight,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  datePickerText: { flex: 1, fontSize: 15, fontWeight: "600" as const, color: Colors.text },
   input: { backgroundColor: Colors.surfaceLight, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: Colors.text, fontSize: 14, borderWidth: 1, borderColor: Colors.border },
   rowInputs: { flexDirection: "row", gap: 8 },
   presetRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

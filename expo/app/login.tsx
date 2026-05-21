@@ -1,8 +1,9 @@
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
+import { loadRememberedLogin, saveRememberedLogin } from "@/utils/rememberLogin";
 import { useRouter } from "expo-router";
 import { Eye, EyeOff, LogIn, Shield } from "lucide-react-native";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -20,23 +21,32 @@ export default function LoginScreen() {
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
   const { login, isLoading } = useAuth();
   const router = useRouter();
 
-    const handleLogin = async () => {
+  useEffect(() => {
+    loadRememberedLogin().then(({ enabled, phone: p, password: pw }) => {
+      if (enabled) {
+        setRememberMe(true);
+        setPhone(p);
+        setPassword(pw);
+      }
+    });
+  }, []);
+
+  const handleLogin = async () => {
     if (!phone.trim() || !password.trim()) {
       Alert.alert("Lỗi", "Vui lòng nhập số điện thoại và mật khẩu.");
       return;
     }
     try {
-      console.log("Bắt đầu đăng nhập...");
       await login(phone, password);
-      console.log("Đăng nhập xong, chuyển trang...");
+      await saveRememberedLogin(rememberMe, phone, password);
       router.replace("/(tabs)");
     } catch (e: any) {
-      console.log("Lỗi đăng nhập:", e);
       Alert.alert(
-        "Lỗi đăng nhập", 
+        "Lỗi đăng nhập",
         e?.message || "Đăng nhập thất bại. Vui lòng thử lại.\n\nLưu ý: Đảm bảo backend đang chạy!"
       );
     }
@@ -91,8 +101,19 @@ export default function LoginScreen() {
             </TouchableOpacity>
           </View>
 
+          <TouchableOpacity
+            style={styles.rememberRow}
+            onPress={() => setRememberMe(!rememberMe)}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.checkbox, rememberMe && styles.checkboxOn]}>
+              {rememberMe ? <Text style={styles.checkMark}>✓</Text> : null}
+            </View>
+            <Text style={styles.rememberText}>Nhớ mật khẩu</Text>
+          </TouchableOpacity>
+
           <TouchableOpacity style={styles.forgot} onPress={() => router.push("/forgot-password")}>
-            <Text style={styles.forgotText}>Quên mật khẩu?</Text>
+            <Text style={styles.forgotText}>Quên mật khẩu? (OTP qua email)</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -123,19 +144,9 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.primary,
-  },
-  scroll: {
-    flexGrow: 1,
-    justifyContent: "center",
-    padding: 24,
-  },
-  logoContainer: {
-    alignItems: "center",
-    marginBottom: 40,
-  },
+  container: { flex: 1, backgroundColor: Colors.primary },
+  scroll: { flexGrow: 1, justifyContent: "center", padding: 24 },
+  logoContainer: { alignItems: "center", marginBottom: 40 },
   iconCircle: {
     width: 96,
     height: 96,
@@ -147,25 +158,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  title: {
-    fontSize: 28,
-    fontWeight: "800" as const,
-    color: Colors.text,
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 14,
-    color: Colors.textMuted,
-  },
-  form: {
-    gap: 12,
-  },
-  label: {
-    fontSize: 14,
-    fontWeight: "600" as const,
-    color: Colors.text,
-    marginBottom: 4,
-  },
+  title: { fontSize: 28, fontWeight: "800" as const, color: Colors.text, marginBottom: 8 },
+  subtitle: { fontSize: 14, color: Colors.textMuted },
+  form: { gap: 12 },
+  label: { fontSize: 14, fontWeight: "600" as const, color: Colors.text, marginBottom: 4 },
   input: {
     backgroundColor: Colors.surfaceLight,
     borderRadius: 12,
@@ -176,24 +172,25 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  passwordContainer: {
-    position: "relative",
+  passwordContainer: { position: "relative" },
+  passwordInput: { paddingRight: 48 },
+  eyeButton: { position: "absolute", right: 12, top: 14 },
+  rememberRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 4 },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: Colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: Colors.surfaceLight,
   },
-  passwordInput: {
-    paddingRight: 48,
-  },
-  eyeButton: {
-    position: "absolute",
-    right: 12,
-    top: 14,
-  },
-  forgot: {
-    alignSelf: "flex-end",
-  },
-  forgotText: {
-    color: Colors.secondary,
-    fontSize: 13,
-  },
+  checkboxOn: { backgroundColor: Colors.secondary, borderColor: Colors.secondary },
+  checkMark: { color: "#fff", fontSize: 14, fontWeight: "800" as const },
+  rememberText: { color: Colors.text, fontSize: 14, fontWeight: "600" as const },
+  forgot: { alignSelf: "flex-end" },
+  forgotText: { color: Colors.secondary, fontSize: 13 },
   button: {
     backgroundColor: Colors.secondary,
     borderRadius: 12,
@@ -204,21 +201,8 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 8,
   },
-  buttonText: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "700" as const,
-  },
-  registerLink: {
-    alignItems: "center",
-    marginTop: 16,
-  },
-  registerText: {
-    color: Colors.textMuted,
-    fontSize: 14,
-  },
-  registerHighlight: {
-    color: Colors.secondary,
-    fontWeight: "700" as const,
-  },
+  buttonText: { color: "#fff", fontSize: 16, fontWeight: "700" as const },
+  registerLink: { alignItems: "center", marginTop: 16 },
+  registerText: { color: Colors.textMuted, fontSize: 14 },
+  registerHighlight: { color: Colors.secondary, fontWeight: "700" as const },
 });

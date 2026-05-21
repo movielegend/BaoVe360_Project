@@ -4,8 +4,8 @@ import { useOfflineQueue } from "@/hooks/useOfflineQueue";
 import { useAuth } from "@/providers/AuthProvider";
 import { Redirect, useFocusEffect } from "expo-router";
 import { CameraView, useCameraPermissions } from "expo-camera";
-import * as ImageManipulator from "expo-image-manipulator";
 import { LinearGradient } from "expo-linear-gradient";
+import * as FileSystem from "expo-file-system/legacy";
 import { notify, alertHaptic } from "@/utils/notify";
 import React, { useState, useRef, useCallback, useEffect } from "react";
 import {
@@ -32,6 +32,15 @@ import {
   Bell,
 } from "lucide-react-native";
 import { API, TARGETS } from "@/constants/api";
+import TapImage from "@/components/TapImage";
+import {
+  FACE_HOLD_MS,
+  FACE_CAPTURE_TICK_MS,
+  prepareFacePreview,
+  verifyFaceOnServer,
+  syncFaceEmbeddingToServer,
+} from "@/utils/faceEmbedding";
+import { getVietnamTodayKey, parseShiftDateKey } from "@/utils/dateTime";
 
 type CheckMode = "none" | "camera" | "face-verify" | "preview" | "success";
 
@@ -70,7 +79,12 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
       fetchedTargets = await targetsRes.json();
       console.log("Targets received:", fetchedTargets);
       console.log("First target id type:", typeof fetchedTargets[0]?.id, "value:", fetchedTargets[0]?.id);
-      setTargets(fetchedTargets);
+      const seenTarget = new Set<number>();
+      setTargets(fetchedTargets.filter((t: { id: number }) => {
+        if (seenTarget.has(t.id)) return false;
+        seenTarget.add(t.id);
+        return true;
+      }));
     } else {
       console.error("Targets response not ok:", targetsRes.status, targetsRes.statusText);
     }
@@ -151,10 +165,15 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
   const [mode, setMode] = useState<CheckMode>("none");
   const [faceVerified, setFaceVerified] = useState<boolean>(false);
   const [faceVerifyLoading, setFaceVerifyLoading] = useState<boolean>(false);
+  const [registeredFacePhotoUri, setRegisteredFacePhotoUri] = useState<string | null>(null);
+  const [activeShiftId, setActiveShiftId] = useState<number | null>(null);
   const cameraRef = useRef<CameraView>(null);
   const [pendingCheckType, setPendingCheckType] = useState<"checkin" | "checkout">("checkin");
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const lastOutsideAlertRef = useRef<number>(0);
+  const [faceHoldProgress, setFaceHoldProgress] = useState(0);
+  const [isFaceAutoCaptureActive, setIsFaceAutoCaptureActive] = useState(false);
+  const progressAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (faceVerifyLoading) {
@@ -178,35 +197,95 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
     notify({ title: "Bạn đang ở ngoài vùng chấm công", message: `Cách mục tiêu ${distance}m` }).catch(() => {});
   }, [isInside, distance, geoLoading, selectedTarget]);
 
+  const ensureRegisteredFace = useCallback(async (): Promise<boolean> => {
+    if (!user?.token) return false;
+    try {
+      const res = await fetch(API.FACE.ME, { headers: { Authorization: `Bearer ${user.token}` } });
+      if (!res.ok) return false;
+      const data = await res.json().catch(() => ({}));
+      const uri = data?.photoUri ? String(data.photoUri) : null;
+      setRegisteredFacePhotoUri(uri);
+      if (!uri) {
+        return false;
+      }
+      if (!data?.hasEmbedding && uri) {
+        await syncFaceEmbeddingToServer(user.token);
+      }
+      return !!uri;
+    } catch {
+      return false;
+    }
+  }, [user?.token]);
+
+  useEffect(() => {
+    if (!user?.token) return;
+    ensureRegisteredFace().catch(() => {});
+  }, [user?.token, ensureRegisteredFace]);
+
   const takePicture = useCallback(async () => {
     if (!cameraRef.current) return;
     try {
       const photo = await cameraRef.current.takePictureAsync({ quality: 0.8 });
       if (photo?.uri) {
-        const watermarked = await ImageManipulator.manipulateAsync(
-          photo.uri,
-          [{ resize: { width: 800 } }],
-          { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
-        );
-        setCapturedPhoto(watermarked.uri);
+        const previewUri = await prepareFacePreview(photo.uri);
+        if (!previewUri) {
+          Alert.alert("Lỗi", "Không thể xử lý ảnh. Vui lòng thử lại.");
+          return;
+        }
+        setCapturedPhoto(previewUri);
+        setIsFaceAutoCaptureActive(false);
+        setFaceHoldProgress(0);
+        progressAnim.setValue(0);
         setMode("face-verify");
         setFaceVerifyLoading(true);
-        setTimeout(() => {
+        void (async () => {
+          if (!user?.token) return;
+          const result = await verifyFaceOnServer(user.token, previewUri);
+          console.log("Face verification:", result);
+
           setFaceVerifyLoading(false);
+          if (!result.ok) {
+            setFaceVerified(false);
+            setCapturedPhoto(null);
+            setMode("camera");
+            Alert.alert(
+              "Khuôn mặt không khớp",
+              result.error || `Điểm khớp ${(result.score * 100).toFixed(0)}%. Vui lòng chụp lại.`
+            );
+            return;
+          }
           setFaceVerified(true);
           setMode("preview");
-        }, 2500);
-        return watermarked.uri;
+        })();
+        return previewUri;
       }
     } catch (e) {
       console.error("Camera error", e);
       Alert.alert("Lỗi", "Không thể chụp ảnh. Vui lòng thử lại.");
     }
     return null;
-  }, []);
+  }, [user?.token, progressAnim]);
 
   const startCheckIn = async (type: "checkin" | "checkout") => {
     if (!selectedTargetId || !selectedTarget) return;
+    const okFace = await ensureRegisteredFace();
+    if (!okFace) {
+      Alert.alert("Chưa có khuôn mặt", "Bạn chưa có dữ liệu khuôn mặt hoặc chưa được admin duyệt.");
+      return;
+    }
+
+    const today = getVietnamTodayKey();
+    const todayShift = shifts.find(
+      (s) => parseShiftDateKey(s.shiftDate) === today && (s.status === "scheduled" || s.status === "confirmed")
+    );
+    if (todayShift) {
+      setActiveShiftId(todayShift.id);
+      if (todayShift.targetId && targets.some((t) => t.id === todayShift.targetId)) {
+        setSelectedTargetId(todayShift.targetId);
+      }
+    } else {
+      setActiveShiftId(null);
+    }
     if (assignedTargetId && selectedTargetId !== assignedTargetId) {
       Alert.alert("Không thể chấm công", `Bạn chỉ được chấm công tại vị trí được điều động: ${assignedTarget?.name ?? assignedTargetId}.`);
       return;
@@ -229,7 +308,53 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
     }
     setPendingCheckType(type);
     setMode("camera");
+    setIsFaceAutoCaptureActive(true);
+    setFaceHoldProgress(0);
+    progressAnim.setValue(0);
   };
+
+  useEffect(() => {
+    let interval: any = null;
+    if (isFaceAutoCaptureActive && mode === "camera") {
+      interval = setInterval(() => {
+        setFaceHoldProgress((prev) => {
+          const next = prev + FACE_CAPTURE_TICK_MS;
+          if (next >= FACE_HOLD_MS) {
+            takePicture();
+            return 0;
+          }
+          return next;
+        });
+      }, FACE_CAPTURE_TICK_MS);
+      Animated.timing(progressAnim, {
+        toValue: 1,
+        duration: FACE_HOLD_MS,
+        useNativeDriver: false,
+      }).start();
+    } else {
+      setFaceHoldProgress(0);
+      progressAnim.setValue(0);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [isFaceAutoCaptureActive, mode, takePicture]);
+
+  const toBase64ImageDataUrl = useCallback(async (uri: string): Promise<string | null> => {
+    try {
+      const clean = uri.trim();
+      if (clean.startsWith("data:image/")) return clean;
+      if (!clean.startsWith("file://")) return null;
+
+      const base64 = await FileSystem.readAsStringAsync(clean, { encoding: "base64" as any });
+      const lower = clean.toLowerCase();
+      const mime = lower.endsWith(".png") ? "image/png" : "image/jpeg";
+      return `data:${mime};base64,${base64}`;
+    } catch (e) {
+      console.log("photo to base64 failed", e);
+      return null;
+    }
+  }, []);
 
   const confirmCheckIn = async () => {
     if (!capturedPhoto || !currentLocation || !faceVerified || !selectedTarget) {
@@ -237,18 +362,26 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
       return;
     }
 
+    const photoDataUrl = await toBase64ImageDataUrl(capturedPhoto);
+    if (!photoDataUrl) {
+      Alert.alert("Lỗi", "Không thể xử lý ảnh chấm công. Vui lòng thử lại.");
+      return;
+    }
+
+    const timestamp = new Date().toISOString();
     const item = {
       type: pendingCheckType,
-      timestamp: new Date().toISOString(),
+      timestamp,
       lat: currentLocation.latitude,
       lng: currentLocation.longitude,
-      photoUri: capturedPhoto,
+      distanceMeters: distance || 0,
+      photoUri: photoDataUrl,
+      shiftId: activeShiftId,
       targetId: selectedTarget.id,
       targetName: selectedTarget.name,
     };
 
     try {
-      // Try to send to API first if online
       const response = await fetch(API.CHECK_IN.CREATE, {
         method: "POST",
         headers: {
@@ -258,11 +391,12 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
         body: JSON.stringify({
           targetId: selectedTarget.id,
           checkType: pendingCheckType,
+          checkTime: timestamp,
           lat: currentLocation.latitude,
           lng: currentLocation.longitude,
           distanceMeters: distance || 0,
-          photoUri: capturedPhoto,
-          faceVerified: true,
+          photoUri: photoDataUrl,
+          shiftId: activeShiftId,
         }),
       });
 
@@ -272,20 +406,25 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
         setCheckInStatus(pendingCheckType === "checkin" ? "checkedin" : "checkedout");
         setCapturedPhoto(null);
         setFaceVerified(false);
+        setActiveShiftId(null);
         setMode("success");
         setTimeout(() => setMode("none"), 2000);
+        return;
+      } else {
+        const data = await response.json().catch(() => ({}));
+        Alert.alert("Lỗi", data?.error || "Chấm công thất bại. Vui lòng thử lại.");
         return;
       }
     } catch (e) {
       console.log("Network error, using offline queue");
     }
 
-    // Fallback to offline queue
     await addToQueue(item);
     notify({ title: pendingCheckType === "checkin" ? "Đã vào ca (chờ đồng bộ)" : "Đã ra ca (chờ đồng bộ)", message: selectedTarget.name }).catch(() => {});
     setCheckInStatus(pendingCheckType === "checkin" ? "checkedin" : "checkedout");
     setCapturedPhoto(null);
     setFaceVerified(false);
+    setActiveShiftId(null);
     setMode("success");
     setTimeout(() => setMode("none"), 2000);
   };
@@ -293,6 +432,9 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
   const retake = () => {
     setCapturedPhoto(null);
     setFaceVerified(false);
+    setIsFaceAutoCaptureActive(true);
+    setFaceHoldProgress(0);
+    progressAnim.setValue(0);
     setMode("camera");
   };
 
@@ -335,11 +477,26 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
               <Text style={styles.cameraTitle}>Selfie xác thực · Camera trước</Text>
               <View style={{ width: 28 }} />
             </View>
-            <View style={styles.faceFrame}>
-              <View style={styles.faceCornerTL} />
-              <View style={styles.faceCornerTR} />
-              <View style={styles.faceCornerBL} />
-              <View style={styles.faceCornerBR} />
+            <View style={styles.faceFrameContainer}>
+              <View style={styles.faceFrame}>
+                <View style={styles.faceCornerTL} />
+                <View style={styles.faceCornerTR} />
+                <View style={styles.faceCornerBL} />
+                <View style={styles.faceCornerBR} />
+              </View>
+              {isFaceAutoCaptureActive && (
+                <View style={styles.progressContainer}>
+                  <Animated.View style={[styles.faceProgressBar, {
+                    width: progressAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: ["0%", "100%"]
+                    })
+                  }]} />
+                  <Text style={styles.progressText}>
+                    Giữ yên {Math.ceil((FACE_HOLD_MS - faceHoldProgress) / 1000)}s để tự động chụp
+                  </Text>
+                </View>
+              )}
             </View>
             <Text style={styles.faceHint}>Đặt khuôn mặt vào khung hình</Text>
             <TouchableOpacity style={styles.captureButton} onPress={takePicture}>
@@ -369,7 +526,7 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
   if (mode === "preview") {
     return (
       <View style={styles.fullContainer}>
-        <Image source={{ uri: capturedPhoto! }} style={styles.previewImage} />
+        <TapImage uri={capturedPhoto} style={styles.previewImage} showZoomHint label="Ảnh chấm công" />
         <View style={styles.previewOverlay}>
           <View style={styles.verifiedBadge}>
             <CheckCircle size={16} color="#fff" />
@@ -414,12 +571,12 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
         <Text style={styles.greeting}>Xin chào, {user?.name?.split(" ").pop() ?? "Bạn"}</Text>
         <View style={styles.targetSelector}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
-            {targets.map((t) => {
+            {targets.map((t, idx) => {
               const active = selectedTargetId === t.id;
               const isAssigned = assignedTargetId === t.id;
               return (
                 <TouchableOpacity
-                  key={t.id}
+                  key={`target-chip-${t.id}-${idx}`}
                   style={[styles.targetChip, active && styles.targetChipActive]}
                   onPress={() => setSelectedTargetId(t.id)}
                 >
@@ -605,12 +762,16 @@ const styles = StyleSheet.create({
   cameraOverlay: { flex: 1, justifyContent: "space-between", padding: 20, paddingTop: 60, paddingBottom: 40, alignItems: "center" },
   cameraHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", width: "100%" },
   cameraTitle: { color: "#fff", fontSize: 16, fontWeight: "700" as const },
-  faceFrame: { width: 240, height: 300, position: "relative", marginTop: 40 },
+  faceFrameContainer: { width: 240, height: 340, position: "relative", marginTop: 40, alignItems: "center" },
+  faceFrame: { width: 240, height: 300, position: "relative" },
   faceCornerTL: { position: "absolute", top: 0, left: 0, width: 30, height: 30, borderTopWidth: 3, borderLeftWidth: 3, borderColor: "#00C897" },
   faceCornerTR: { position: "absolute", top: 0, right: 0, width: 30, height: 30, borderTopWidth: 3, borderRightWidth: 3, borderColor: "#00C897" },
   faceCornerBL: { position: "absolute", bottom: 0, left: 0, width: 30, height: 30, borderBottomWidth: 3, borderLeftWidth: 3, borderColor: "#00C897" },
   faceCornerBR: { position: "absolute", bottom: 0, right: 0, width: 30, height: 30, borderBottomWidth: 3, borderRightWidth: 3, borderColor: "#00C897" },
   faceHint: { color: "#fff", fontSize: 14, marginTop: 20, fontWeight: "600" as const },
+  progressContainer: { width: 240, marginTop: 10, alignItems: "center" },
+  faceProgressBar: { height: 8, backgroundColor: "#00C897", borderRadius: 4, alignSelf: "stretch" },
+  progressText: { color: "#fff", fontSize: 12, marginTop: 8, fontWeight: "600" },
   captureButton: { width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(255,255,255,0.3)", alignItems: "center", justifyContent: "center", borderWidth: 4, borderColor: "#fff", marginBottom: 20 },
   captureInner: { width: 56, height: 56, borderRadius: 28, backgroundColor: "#fff" },
   fullContainer: { flex: 1, backgroundColor: Colors.primary },

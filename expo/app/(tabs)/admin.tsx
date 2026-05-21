@@ -22,22 +22,29 @@ import {
   TrendingUp,
   Building2,
   ClipboardList,
+  AlertTriangle,
+  Calendar,
 } from "lucide-react-native";
 
 const ADMIN_MENU = [
   { id: "map", title: "Bản đồ giám sát", subtitle: "Theo dõi vị trí nhân viên real-time", icon: MapPin, color: "#3B82F6", route: "/admin-map" },
   { id: "users", title: "Quản lý nhân sự", subtitle: "Hồ sơ, phân quyền, chức danh", icon: Users, color: "#8B5CF6", route: "/admin-users" },
+  { id: "shifts", title: "Quản lý lịch làm", subtitle: "Điều động, phân ca làm việc", icon: Calendar, color: "#6366F1", route: "/admin-shifts" },
   { id: "targets", title: "Quản lý mục tiêu", subtitle: "Ghim tọa độ GPS, đơn giá/giờ", icon: Target, color: "#F59E0B", route: "/admin-targets" },
   { id: "payroll", title: "Tính lương tự động", subtitle: "Chốt công, xuất Excel", icon: Wallet, color: "#10B981", route: "/admin-payroll" },
   { id: "inventory", title: "Quản lý kho", subtitle: "Thiết bị, nhập-xuất-tồn", icon: Package, color: "#EC4899", route: "/admin-inventory" },
+  { id: "equipment-reports", title: "Báo cáo tài sản", subtitle: "Báo hư hỏng/mất mát từ nhân viên", icon: AlertTriangle, color: "#F97316", route: "/admin-equipment-reports" },
   { id: "pending", title: "Duyệt đăng ký", subtitle: "Tài khoản chờ xác nhận", icon: UserCheck, color: "#06B6D4", route: "/admin-pending-registrations" },
   { id: "notifications", title: "Hộp thư thông báo", subtitle: "Yêu cầu & báo cáo từ nhân viên", icon: Bell, color: "#EF4444", route: "/admin-notifications" },
 ];
 
 const LEADER_MENU = [
   { id: "map", title: "Giám sát đội", subtitle: "Vị trí nhân viên trong đội", icon: MapPin, color: "#3B82F6", route: "/admin-map" },
+  { id: "targets", title: "Điều động vị trí", subtitle: "Điều động nhân viên đến mục tiêu", icon: Target, color: "#F59E0B", route: "/admin-targets" },
   { id: "users", title: "Nhân viên trong đội", subtitle: "Xem & phân ca trực", icon: Users, color: "#8B5CF6", route: "/admin-users" },
+  { id: "shifts", title: "Điều động ca làm", subtitle: "Phân ca cho nhân viên", icon: Calendar, color: "#6366F1", route: "/admin-shifts" },
   { id: "inventory", title: "Kho công cụ đội", subtitle: "Mượn/trả, báo hỏng/mất", icon: Package, color: "#EC4899", route: "/admin-inventory" },
+  { id: "equipment-reports", title: "Báo cáo tài sản", subtitle: "Báo hư hỏng/mất mát từ nhân viên", icon: AlertTriangle, color: "#F97316", route: "/admin-equipment-reports" },
   { id: "payroll", title: "Lương tạm tính", subtitle: "Chỉ xem, không xuất Excel", icon: Wallet, color: "#10B981", route: "/admin-payroll" },
   { id: "notifications", title: "Thông báo từ đội", subtitle: "Báo cáo & yêu cầu", icon: Bell, color: "#EF4444", route: "/admin-notifications" },
 ];

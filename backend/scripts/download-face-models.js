@@ -1,0 +1,49 @@
+/**
+ * Tải model face-api (SSD + landmarks + FaceNet descriptor) vào backend/models/face-api
+ * Chạy: node backend/scripts/download-face-models.js
+ */
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+
+const BASE = 'https://raw.githubusercontent.com/vladmandic/face-api/master/model';
+const OUT = path.join(__dirname, '..', 'models', 'face-api');
+
+const FILES = [
+  'ssd_mobilenetv1_model-weights_manifest.json',
+  'ssd_mobilenetv1_model.bin',
+  'face_landmark_68_model-weights_manifest.json',
+  'face_landmark_68_model.bin',
+  'face_recognition_model-weights_manifest.json',
+  'face_recognition_model.bin',
+];
+
+function download(url, dest) {
+  return new Promise((resolve, reject) => {
+    const file = fs.createWriteStream(dest);
+    https.get(url, (res) => {
+      if (res.statusCode === 301 || res.statusCode === 302) {
+        file.close();
+        return download(res.headers.location, dest).then(resolve).catch(reject);
+      }
+      res.pipe(file);
+      file.on('finish', () => file.close(resolve));
+    }).on('error', reject);
+  });
+}
+
+async function main() {
+  fs.mkdirSync(OUT, { recursive: true });
+  for (const f of FILES) {
+    const url = `${BASE}/${f}`;
+    const dest = path.join(OUT, f);
+    process.stdout.write(`Downloading ${f}...\n`);
+    await download(url, dest);
+  }
+  console.log('✅ Face-api models ready at', OUT);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

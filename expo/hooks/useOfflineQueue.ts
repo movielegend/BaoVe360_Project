@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as FileSystem from "expo-file-system/legacy";
 import { API } from "@/constants/api";
 import { useAuth } from "@/providers/AuthProvider";
 
@@ -9,8 +10,10 @@ export interface OfflineCheckIn {
   timestamp: string;
   lat: number;
   lng: number;
+  distanceMeters: number;
   photoUri: string;
-  targetId: string;
+  shiftId?: number | null;
+  targetId: number | string;
   targetName: string;
   synced: boolean;
 }
@@ -59,13 +62,29 @@ export function useOfflineQueue() {
         return;
       }
 
+      const items = await Promise.all(
+        unsynced.map(async (item) => {
+          const uri = item.photoUri?.trim?.() ?? "";
+          if (uri.startsWith("data:image/")) return item;
+          if (!uri.startsWith("file://")) return item;
+          try {
+            const base64 = await FileSystem.readAsStringAsync(uri, { encoding: "base64" as any });
+            const lower = uri.toLowerCase();
+            const mime = lower.endsWith(".png") ? "image/png" : "image/jpeg";
+            return { ...item, photoUri: `data:${mime};base64,${base64}` };
+          } catch {
+            return { ...item, photoUri: "" };
+          }
+        })
+      );
+
       const response = await fetch(API.CHECK_IN.OFFLINE_SYNC, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${user.token}`,
         },
-        body: JSON.stringify({ items: unsynced }),
+        body: JSON.stringify({ items }),
       });
 
       if (response.ok) {

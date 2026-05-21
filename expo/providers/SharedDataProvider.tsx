@@ -21,7 +21,7 @@ export interface StoredUser {
   baseSalary: number;
   bonus: number;
   allowanceCoefficient: number;
-  assignedTargetId?: string;
+  assignedTargetId?: number | string;
   status: "approved" | "pending" | "rejected";
 }
 
@@ -57,7 +57,7 @@ export interface LeaveRequest {
 }
 
 export interface TargetData {
-  id: string;
+  id: number | string;
   name: string;
   address: string;
   lat: number;
@@ -65,12 +65,12 @@ export interface TargetData {
   radius: number;
   ratePerHour: number;
   bonus: number;
-  assignedEmployees: string[];
+  assignedEmployees: (number | string)[];
 }
 
 export interface AppNotification {
   id: string;
-  toUserId: string | "admin";
+  toUserId: number | string | "admin" | "all";
   title: string;
   message: string;
   type:
@@ -84,7 +84,12 @@ export interface AppNotification {
     | "leave_rejected"
     | "dispatch"
     | "broadcast"
-    | "equipment_report";
+    | "equipment_report"
+    | "shift"
+    | "equipment"
+    | "salary"
+    | "target"
+    | "inventory";
   isRead: boolean;
   createdAt: string;
   payload?: Record<string, string | number | boolean>;
@@ -177,6 +182,89 @@ export const [SharedDataProvider, useSharedData] = createContextHook(() => {
       return item;
     },
     []
+  );
+
+  // Thông báo về lịch làm (shift)
+  const addShiftNotification = useCallback(
+    (toUserId: string, title: string, message: string) => {
+      return addNotification({
+        toUserId,
+        title,
+        message,
+        type: "shift",
+        route: "/schedule",
+      });
+    },
+    [addNotification]
+  );
+
+  // Thông báo về tài sản (equipment)
+  const addEquipmentNotification = useCallback(
+    (toUserId: string | "admin", title: string, message: string) => {
+      return addNotification({
+        toUserId,
+        title,
+        message,
+        type: "equipment",
+        route: "/equipment",
+      });
+    },
+    [addNotification]
+  );
+
+  // Thông báo về lương (salary)
+  const addSalaryNotification = useCallback(
+    (toUserId: string, title: string, message: string) => {
+      return addNotification({
+        toUserId,
+        title,
+        message,
+        type: "salary",
+        route: "/salary",
+      });
+    },
+    [addNotification]
+  );
+
+  // Thông báo về mục tiêu (target)
+  const addTargetNotification = useCallback(
+    (toUserId: string, title: string, message: string) => {
+      return addNotification({
+        toUserId,
+        title,
+        message,
+        type: "target",
+        route: "/(tabs)",
+      });
+    },
+    [addNotification]
+  );
+
+  // Thông báo về kho (inventory)
+  const addInventoryNotification = useCallback(
+    (toUserId: string | "admin", title: string, message: string) => {
+      return addNotification({
+        toUserId,
+        title,
+        message,
+        type: "inventory",
+        route: "/admin-inventory",
+      });
+    },
+    [addNotification]
+  );
+
+  // Thông báo cho tất cả mọi người (broadcast)
+  const addBroadcastNotification = useCallback(
+    (title: string, message: string) => {
+      return addNotification({
+        toUserId: "all",
+        title,
+        message,
+        type: "broadcast",
+      });
+    },
+    [addNotification]
   );
 
   const submitRegistration = useCallback(
@@ -325,7 +413,7 @@ export const [SharedDataProvider, useSharedData] = createContextHook(() => {
     });
   }, []);
 
-  const deleteTarget = useCallback((id: string) => {
+  const deleteTarget = useCallback((id: number | string) => {
     setState((s) => ({ ...s, targets: s.targets.filter((t) => t.id !== id) }));
   }, []);
 
@@ -334,7 +422,7 @@ export const [SharedDataProvider, useSharedData] = createContextHook(() => {
    * with target coordinates so the user knows exactly where to check-in.
    */
   const dispatchEmployee = useCallback(
-    (userId: string, targetId: string) => {
+    (userId: number | string, targetId: number | string) => {
       setState((s) => {
         const target = s.targets.find((t) => t.id === targetId);
         const user = s.users.find((u) => u.id === userId);
@@ -421,7 +509,7 @@ export const [SharedDataProvider, useSharedData] = createContextHook(() => {
     }));
   }, []);
 
-  const clearNotifications = useCallback((forUserId: string | "admin") => {
+  const clearNotifications = useCallback((forUserId: number | string | "admin") => {
     setState((s) => ({ ...s, notifications: s.notifications.filter((n) => n.toUserId !== forUserId) }));
   }, []);
 
@@ -435,6 +523,12 @@ export const [SharedDataProvider, useSharedData] = createContextHook(() => {
       ...state,
       isLoaded,
       addNotification,
+      addShiftNotification,
+      addEquipmentNotification,
+      addSalaryNotification,
+      addTargetNotification,
+      addInventoryNotification,
+      addBroadcastNotification,
       submitRegistration,
       approveRegistration,
       rejectRegistration,
@@ -456,6 +550,12 @@ export const [SharedDataProvider, useSharedData] = createContextHook(() => {
       state,
       isLoaded,
       addNotification,
+      addShiftNotification,
+      addEquipmentNotification,
+      addSalaryNotification,
+      addTargetNotification,
+      addInventoryNotification,
+      addBroadcastNotification,
       submitRegistration,
       approveRegistration,
       rejectRegistration,

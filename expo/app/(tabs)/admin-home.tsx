@@ -2,183 +2,264 @@ import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter } from "expo-router";
 import { Calendar } from "lucide-react-native";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Platform,
-  ActivityIndicator,
+  View, Text, StyleSheet, ScrollView, TouchableOpacity,
+  Platform, ActivityIndicator, RefreshControl,
 } from "react-native";
 import {
-  MapPin,
-  Users,
-  Target,
-  Bell,
-  UserCheck,
-  Wallet,
-  Package,
-  ClipboardList,
-  Clock,
+  MapPin, Users, Target, Bell, UserCheck, Wallet, Package,
+  ClipboardList, Radio, RefreshCw, AlertTriangle,
 } from "lucide-react-native";
 import GoogleMapView, { type MapMarker } from "@/components/GoogleMapView";
-import { API, TARGETS } from "@/constants/api";
-
-interface EmployeeFromAPI {
-  id: number;
-  userCode: string;
-  fullName: string;
-  phone: string;
-  idCard: string;
-  role: string;
-  title: string;
-  team: string;
-  joinDate: string;
-  avatar: string | null;
-  status: string;
-}
+import { API } from "@/constants/api";
+import { useUnreadNotifications } from "@/hooks/useUnreadNotifications";
 
 interface EmployeeLocation {
-  id: string;
-  name: string;
+  userId: number;
+  fullName: string;
+  phone: string;
   title: string;
+  team: string;
+  latitude: number | null;
+  longitude: number | null;
+  accuracy: number | null;
+  recordedAt: string | null;
+  isOnline: boolean;
+  targetName: string | null;
+}
+
+interface TargetFromAPI {
+  id: number;
+  targetCode: string;
+  name: string;
+  address: string;
   lat: number;
   lng: number;
-  isOnline: boolean;
-  targetName?: string;
+  radius: number;
+  ratePerHour: number;
 }
+
+// Refresh mỗi 60 giây — đủ realtime, không spam server
+const REFRESH_INTERVAL_MS = 60_000;
 
 export default function AdminHomeScreen() {
   const { user, isAdmin, isLeader } = useAuth();
   const router = useRouter();
-  const [users, setUsers] = useState<EmployeeFromAPI[]>([]);
+  const [empLocations, setEmpLocations] = useState<EmployeeLocation[]>([]);
+  const [targets, setTargets] = useState<TargetFromAPI[]>([]);
+  const [pendingReports, setPendingReports] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const { unreadCount } = useUnreadNotifications();
+  // Tránh fetch chồng chéo
+  const isFetchingRef = useRef(false);
 
-  const fetchUsers = async () => {
+  const fetchData = useCallback(async (silent = false) => {
+    if (!user?.token) return;
+    // Nếu đang fetch thì bỏ qua — tránh request chồng chéo
+    if (isFetchingRef.current) return;
+    isFetchingRef.current = true;
     try {
-      const response = await fetch(API.ADMIN.USERS, {
-        headers: { "Authorization": `Bearer ${user?.token}` },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setUsers(data.filter((u: EmployeeFromAPI) => u.role !== "admin"));
+      if (!silent) setIsLoading(true);
+      const [locRes, targetsRes, reportsRes] = await Promise.all([
+        fetch(API.LOCATION.EMPLOYEES, { headers: { Authorization: `Bearer ${user.token}` } }),
+        fetch(API.TARGETS.LIST,        { headers: { Authorization: `Bearer ${user.token}` } }),
+        fetch(API.ADMIN.EQUIPMENT_REPORTS, { headers: { Authorization: `Bearer ${user.token}` } }),
+      ]);
+      if (locRes.ok) {
+        const locs: EmployeeLocation[] = await locRes.json();
+        const seen = new Set<number>();
+        setEmpLocations(locs.filter((e) => {
+          if (seen.has(e.userId)) return false;
+          seen.add(e.userId);
+          return true;
+        }));
+        setLastUpdated(new Date());
+      }
+      if (targetsRes.ok) { setTargets(await targetsRes.json()); }
+      if (reportsRes.ok) {
+        const reps = await reportsRes.json();
+        setPendingReports(Array.isArray(reps) ? reps.filter((r: any) => r.status === "pending").length : 0);
       }
     } catch (e) {
-      console.error(e);
+      console.error("AdminHome fetchData:", e);
     } finally {
+      isFetchingRef.current = false;
       setIsLoading(false);
+      setIsRefreshing(false);
     }
-  };
+  }, [user?.token]);
 
+  // Fetch lần đầu
+  useEffect(() => { fetchData(); }, [fetchData]);
+
+  // Auto-refresh — cleanup đúng cách để không tạo timer trùng
   useEffect(() => {
-    fetchUsers();
-  }, []);
-
-  const employees: EmployeeLocation[] = users.map((u) => {
-    const t = TARGETS[0];
-    return {
-      id: String(u.id),
-      name: u.fullName,
-      title: u.title,
-      lat: t?.lat ?? 21.37,
-      lng: t?.lng ?? 105.59,
-      isOnline: true,
-      targetName: t?.name ?? "Chưa điều động",
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = setInterval(() => fetchData(true), REFRESH_INTERVAL_MS);
+    return () => {
+      if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
     };
-  });
+  }, [fetchData]);
 
-  const targetMarkers: MapMarker[] = TARGETS.map((t) => ({
-    id: `t-${t.id}`,
-    lat: t.lat,
-    lng: t.lng,
-    title: t.name,
-    subtitle: `Bán kính ${t.radius}m`,
-    color: "#F59E0B",
-    radius: t.radius,
+  const onRefresh = useCallback(() => {
+    setIsRefreshing(true);
+    fetchData();
+  }, [fetchData]);
+
+  if (!isAdmin && !isLeader) return null;
+
+  const onlineEmps = empLocations.filter((e) => e.isOnline && e.latitude != null && e.longitude != null);
+  const offlineEmps = empLocations.filter((e) => !e.isOnline);
+
+  const targetMarkers: MapMarker[] = targets.map((t) => ({
+    id: `t-${t.id}`, lat: t.lat, lng: t.lng,
+    title: t.name, subtitle: `Bán kính ${t.radius}m`, color: "#F59E0B", radius: t.radius,
   }));
 
-  const empMarkers: MapMarker[] = employees.map((e) => ({
-    id: `e-${e.id}`,
-    lat: e.lat,
-    lng: e.lng,
-    title: e.name,
-    subtitle: e.title,
-    color: e.isOnline ? "#10B981" : "#6B7280",
+  const empMarkers: MapMarker[] = onlineEmps.map((e) => ({
+    id: `e-${e.userId}`, lat: e.latitude!, lng: e.longitude!,
+    title: e.fullName, subtitle: e.targetName ?? e.title, color: "#10B981",
   }));
 
   const allMarkers = [...targetMarkers, ...empMarkers];
 
-  const handleMarker = (id: string) => {
-    if (id.startsWith("e-")) {
-      setSelectedId(id.replace("e-", ""));
+  const handleMarker = (id: string | number) => {
+    const s = String(id);
+    if (s.startsWith("e-")) {
+      const uid = parseInt(s.replace("e-", ""), 10);
+      setSelectedId(uid === selectedId ? null : uid);
     }
   };
 
-  if (!isAdmin && !isLeader) return null;
+  const selectedEmp = empLocations.find((e) => e.userId === selectedId);
 
-  const QUICK = isAdmin
-    ? [
-        { id: "targets", label: "Mục tiêu", icon: Target, color: "#F59E0B", route: "/admin-targets" },
-        { id: "users", label: "Nhân sự", icon: Users, color: "#8B5CF6", route: "/admin-users" },
-        { id: "history", label: "Lịch sử CC", icon: ClipboardList, color: "#3B82F6", route: "/admin-checkin-history" },
-        { id: "payroll", label: "Lương", icon: Wallet, color: "#10B981", route: "/admin-payroll" },
-        { id: "pending", label: "Duyệt ĐK", icon: UserCheck, color: "#06B6D4", route: "/admin-pending-registrations" },
-        { id: "inventory", label: "Kho CCHT", icon: Package, color: "#EC4899", route: "/admin-inventory" },
-        { id: "notif", label: "Thông báo", icon: Bell, color: "#EF4444", route: "/admin-notifications" },
-        { id: "shifts", label: "Lịch làm", icon: Calendar, color: "#06B6D4", route: "/admin-shifts" },
-      ]
-    : [
-        { id: "targets", label: "Mục tiêu", icon: Target, color: "#F59E0B", route: "/admin-targets" },
-        { id: "users", label: "Nhân viên đội", icon: Users, color: "#8B5CF6", route: "/admin-users" },
-        { id: "inventory", label: "Kho đội", icon: Package, color: "#EC4899", route: "/admin-inventory" },
-        { id: "notif", label: "Thông báo", icon: Bell, color: "#EF4444", route: "/admin-notifications" },
-      ];
-
-  const selectedEmp = employees.find((e) => e.id === selectedId);
+  const QUICK = isAdmin ? [
+    { id: "targets",   label: "Mục tiêu",   icon: Target,        color: "#F59E0B", route: "/admin-targets" },
+    { id: "users",     label: "Nhân sự",     icon: Users,         color: "#8B5CF6", route: "/admin-users" },
+    { id: "history",   label: "Lịch sử CC",  icon: ClipboardList, color: "#3B82F6", route: "/admin-checkin-history" },
+    { id: "payroll",   label: "Lương",        icon: Wallet,        color: "#10B981", route: "/admin-payroll" },
+    { id: "pending",   label: "Duyệt ĐK",    icon: UserCheck,     color: "#06B6D4", route: "/admin-pending-registrations" },
+    { id: "inventory", label: "Kho CCHT",    icon: Package,       color: "#EC4899", route: "/admin-inventory" },
+    { id: "reports",   label: "Báo cáo TS",  icon: AlertTriangle, color: "#F4A261", route: "/admin-equipment-reports" },
+    { id: "notif",     label: "Thông báo",   icon: Bell,          color: "#EF4444", route: "/admin-notifications" },
+    { id: "shifts",    label: "Lịch làm",    icon: Calendar,      color: "#06B6D4", route: "/admin-shifts" },
+  ] : [
+    { id: "shifts",    label: "Phân ca",        icon: Calendar,      color: "#06B6D4", route: "/admin-shifts" },
+    { id: "targets",   label: "Mục tiêu",       icon: Target,        color: "#F59E0B", route: "/admin-targets" },
+    { id: "users",     label: "Nhân viên đội",  icon: Users,         color: "#8B5CF6", route: "/admin-users" },
+    { id: "inventory", label: "Kho đội",        icon: Package,       color: "#EC4899", route: "/admin-inventory" },
+    { id: "reports",   label: "Báo cáo TS",     icon: AlertTriangle, color: "#F4A261", route: "/admin-equipment-reports" },
+    { id: "notif",     label: "Thông báo",      icon: Bell,          color: "#EF4444", route: "/admin-notifications" },
+  ];
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.scroll}
+      refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={onRefresh} tintColor={Colors.secondary} />}
+    >
+      {/* Header */}
       <View style={styles.header}>
         <View>
           <Text style={styles.greeting}>Bản đồ giám sát</Text>
           <Text style={styles.subtitle}>{user?.name} · {user?.title}</Text>
         </View>
-        <TouchableOpacity style={styles.bellBtn} onPress={() => router.push("/admin-notifications")}>
-          <Bell size={20} color={Colors.text} />
-        </TouchableOpacity>
-      </View>
-
-      <View style={styles.mapWrap}>
-        <GoogleMapView
-          markers={allMarkers}
-          height={380}
-          onMarkerPress={handleMarker}
-        />
-      </View>
-
-      <View style={styles.legendRow}>
-        <Legend color="#F59E0B" label="Mục tiêu" />
-        <Legend color="#10B981" label="Nhân viên online" />
-        <Legend color="#6B7280" label="Offline" />
-      </View>
-
-      {selectedEmp && (
-        <View style={styles.empCard}>
-          <View style={[styles.statusDot, { backgroundColor: selectedEmp.isOnline ? "#10B981" : "#6B7280" }]} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.empName}>{selectedEmp.name}</Text>
-            <Text style={styles.empMeta}>{selectedEmp.title} · {selectedEmp.targetName}</Text>
-            <Text style={styles.empCoords}>{selectedEmp.lat.toFixed(6)}, {selectedEmp.lng.toFixed(6)}</Text>
-          </View>
-          <TouchableOpacity onPress={() => setSelectedId(null)}>
-            <Text style={styles.closeText}>Đóng</Text>
+        <View style={styles.headerRight}>
+          <TouchableOpacity style={styles.iconBtn} onPress={() => fetchData()}>
+            <RefreshCw size={18} color={Colors.secondary} />
           </TouchableOpacity>
+          <TouchableOpacity style={styles.iconBtn} onPress={() => router.push("/admin-notifications")}>
+            <View style={{ position: "relative" }}>
+              <Bell size={18} color={Colors.text} />
+              {unreadCount > 0 && (
+                <View style={styles.unreadBadge}>
+                  <Text style={styles.unreadBadgeText}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
+                </View>
+              )}
+            </View>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Thống kê nhanh */}
+      <View style={styles.statsRow}>
+        <StatCard label="Đang trực"  value={onlineEmps.length}  color="#10B981"        icon={<Radio         size={15} color="#10B981"        />} />
+        <StatCard label="Offline"    value={offlineEmps.length} color={Colors.textMuted} icon={<Users         size={15} color={Colors.textMuted} />} />
+        <StatCard label="Mục tiêu"   value={targets.length}     color="#F59E0B"        icon={<Target        size={15} color="#F59E0B"        />} />
+        {pendingReports > 0 && (
+          <StatCard label="Báo cáo TS" value={pendingReports}   color={Colors.warning} icon={<AlertTriangle size={15} color={Colors.warning} />} />
+        )}
+      </View>
+
+      {/* Bản đồ */}
+      <View style={styles.mapWrap}>
+        {isLoading ? (
+          <View style={styles.mapLoading}>
+            <ActivityIndicator size="large" color={Colors.secondary} />
+            <Text style={styles.mapLoadingText}>Đang tải...</Text>
+          </View>
+        ) : (
+          <GoogleMapView
+            markers={allMarkers}
+            height={380}
+            mapTypeControls
+            searchEnabled
+            onMarkerPress={handleMarker}
+          />
+        )}
+      </View>
+
+      {/* Chú thích */}
+      <View style={styles.legendRow}>
+        <LegendDot color="#F59E0B" label="Mục tiêu" />
+        <LegendDot color="#10B981" label="Đang trực" />
+        {lastUpdated && (
+          <Text style={styles.lastUpdated}>Cập nhật {lastUpdated.toLocaleTimeString("vi-VN")}</Text>
+        )}
+      </View>
+
+      {/* Card chi tiết nhân viên được chọn */}
+      {selectedEmp && (
+        <View style={styles.empDetailCard}>
+          <View style={styles.empDetailHeader}>
+            <View style={[styles.statusBadge, { backgroundColor: selectedEmp.isOnline ? "rgba(16,185,129,0.15)" : "rgba(107,114,128,0.12)" }]}>
+              <View style={[styles.statusDot, { backgroundColor: selectedEmp.isOnline ? "#10B981" : "#6B7280" }]} />
+              <Text style={[styles.statusText, { color: selectedEmp.isOnline ? "#10B981" : "#6B7280" }]}>
+                {selectedEmp.isOnline ? "Đang trực" : "Offline"}
+              </Text>
+            </View>
+            <TouchableOpacity onPress={() => setSelectedId(null)}>
+              <Text style={styles.closeText}>Đóng ✕</Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={styles.empDetailName}>{selectedEmp.fullName}</Text>
+          <Text style={styles.empDetailMeta}>{selectedEmp.title} · {selectedEmp.phone}</Text>
+          {selectedEmp.targetName && (
+            <View style={styles.empDetailTarget}>
+              <MapPin size={12} color={Colors.secondary} />
+              <Text style={styles.empDetailTargetText}>{selectedEmp.targetName}</Text>
+            </View>
+          )}
+          {selectedEmp.latitude != null && selectedEmp.longitude != null && (
+            <Text style={styles.empDetailCoords}>
+              GPS: {selectedEmp.latitude.toFixed(6)}, {selectedEmp.longitude.toFixed(6)}
+              {selectedEmp.accuracy != null ? `  ±${Math.round(selectedEmp.accuracy)}m` : ""}
+            </Text>
+          )}
+          {selectedEmp.recordedAt && (
+            <Text style={styles.empDetailTime}>
+              Cập nhật: {new Date(selectedEmp.recordedAt).toLocaleString("vi-VN")}
+            </Text>
+          )}
         </View>
       )}
 
+      {/* Truy cập nhanh */}
       <Text style={styles.sectionTitle}>Truy cập nhanh</Text>
       <View style={styles.quickGrid}>
         {QUICK.map((q) => (
@@ -187,43 +268,81 @@ export default function AdminHomeScreen() {
               <q.icon size={22} color={q.color} />
             </View>
             <Text style={styles.quickLabel}>{q.label}</Text>
+            {q.id === "reports" && pendingReports > 0 && (
+              <View style={styles.quickBadge}><Text style={styles.quickBadgeText}>{pendingReports}</Text></View>
+            )}
           </TouchableOpacity>
         ))}
       </View>
 
-      <Text style={styles.sectionTitle}>Nhân viên đang trực ({users.length})</Text>
+      {/* Danh sách nhân viên */}
+      <Text style={styles.sectionTitle}>
+        Đang trực ({onlineEmps.length}/{empLocations.length})
+      </Text>
       <View style={styles.list}>
         {isLoading ? (
-          <View style={{ padding: 24, alignItems: "center" }}>
+          <View style={styles.loadingBox}>
             <ActivityIndicator size="small" color={Colors.secondary} />
-            <Text style={{ color: Colors.textMuted, marginTop: 8 }}>Đang tải dữ liệu...</Text>
+            <Text style={styles.loadingText}>Đang tải...</Text>
           </View>
-        ) : users.length === 0 ? (
-          <View style={{ padding: 24, alignItems: "center" }}>
+        ) : empLocations.length === 0 ? (
+          <View style={styles.emptyBox}>
             <Users size={36} color={Colors.textMuted} />
-            <Text style={{ color: Colors.textMuted, marginTop: 8 }}>Chưa có nhân viên.{"\n"}Hãy duyệt đăng ký để bắt đầu.</Text>
+            <Text style={styles.emptyText}>Chưa có nhân viên nào.{"\n"}Hãy duyệt đăng ký để bắt đầu.</Text>
           </View>
         ) : (
-          employees.map((e) => (
-            <TouchableOpacity key={e.id} style={styles.empRow} onPress={() => setSelectedId(e.id)}>
-              <View style={[styles.statusDot, { backgroundColor: e.isOnline ? "#10B981" : "#6B7280" }]} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.empName}>{e.name}</Text>
-                <Text style={styles.empMeta}>{e.title}</Text>
-              </View>
-              <View style={[styles.targetTag, !e.isOnline && styles.targetTagDanger]}>
-                <MapPin size={12} color={!e.isOnline ? Colors.danger : Colors.secondary} />
-                <Text style={[styles.targetTagText, !e.isOnline && { color: Colors.danger }]}>{e.targetName}</Text>
-              </View>
-            </TouchableOpacity>
-          ))
+          <>
+            {onlineEmps.map((e, idx) => (
+              <TouchableOpacity
+                key={`online-emp-${e.userId}-${idx}`}
+                style={[styles.empRow, selectedId === e.userId && styles.empRowActive]}
+                onPress={() => setSelectedId(e.userId === selectedId ? null : e.userId)}
+              >
+                <View style={[styles.statusDot, { backgroundColor: "#10B981" }]} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.empName}>{e.fullName}</Text>
+                  <Text style={styles.empMeta}>{e.title}</Text>
+                </View>
+                <View style={styles.targetTag}>
+                  <MapPin size={11} color={Colors.secondary} />
+                  <Text style={styles.targetTagText} numberOfLines={1}>{e.targetName ?? "Đang trực"}</Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+            {offlineEmps.length > 0 && (
+              <>
+                <Text style={styles.offlineLabel}>Offline ({offlineEmps.length})</Text>
+                {offlineEmps.map((e, idx) => (
+                  <View key={`offline-emp-${e.userId}-${idx}`} style={[styles.empRow, { opacity: 0.5 }]}>
+                    <View style={[styles.statusDot, { backgroundColor: "#6B7280" }]} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.empName, { color: Colors.textMuted }]}>{e.fullName}</Text>
+                      <Text style={styles.empMeta}>{e.title}</Text>
+                    </View>
+                    <Text style={styles.offlineTag}>Offline</Text>
+                  </View>
+                ))}
+              </>
+            )}
+          </>
         )}
       </View>
     </ScrollView>
   );
 }
 
-function Legend({ color, label }: { color: string; label: string }) {
+// ── Helper components ──────────────────────────────────────────────────────────
+
+function StatCard({ label, value, color, icon }: { label: string; value: number; color: string; icon: React.ReactNode }) {
+  return (
+    <View style={styles.statCard}>
+      <View style={styles.statIconRow}>{icon}<Text style={[styles.statValue, { color }]}>{value}</Text></View>
+      <Text style={styles.statLabel}>{label}</Text>
+    </View>
+  );
+}
+
+function LegendDot({ color, label }: { color: string; label: string }) {
   return (
     <View style={styles.legendItem}>
       <View style={[styles.legendDot, { backgroundColor: color }]} />
@@ -232,32 +351,117 @@ function Legend({ color, label }: { color: string; label: string }) {
   );
 }
 
+// ── Styles ─────────────────────────────────────────────────────────────────────
+
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.primary },
-  scroll: { paddingBottom: 32 },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 12 },
+  scroll: { paddingBottom: 40 },
+  header: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    paddingHorizontal: 16, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 12,
+  },
   greeting: { fontSize: 22, fontWeight: "800" as const, color: Colors.text },
   subtitle: { fontSize: 13, color: Colors.textMuted, marginTop: 2 },
-  bellBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border, alignItems: "center", justifyContent: "center" },
-  mapWrap: { marginHorizontal: 16, borderRadius: 16, overflow: "hidden", borderWidth: 1, borderColor: Colors.border },
-  legendRow: { flexDirection: "row", flexWrap: "wrap", gap: 12, marginHorizontal: 16, marginTop: 10 },
+  headerRight: { flexDirection: "row", gap: 8 },
+  iconBtn: {
+    width: 40, height: 40, borderRadius: 12,
+    backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border,
+    alignItems: "center", justifyContent: "center",
+  },
+  unreadBadge: {
+    position: "absolute",
+    top: -5,
+    right: -5,
+    backgroundColor: Colors.danger,
+    borderRadius: 10,
+    minWidth: 18,
+    height: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+  },
+  unreadBadgeText: {
+    color: "#fff",
+    fontSize: 10,
+    fontWeight: "800" as const,
+  },
+  statsRow: { flexDirection: "row", gap: 8, paddingHorizontal: 16, marginBottom: 12 },
+  statCard: {
+    flex: 1, backgroundColor: Colors.surface, borderRadius: 12,
+    padding: 10, borderWidth: 1, borderColor: Colors.border,
+  },
+  statIconRow: { flexDirection: "row", alignItems: "center", gap: 5, marginBottom: 3 },
+  statValue: { fontSize: 20, fontWeight: "800" as const },
+  statLabel: { fontSize: 10, color: Colors.textMuted, fontWeight: "600" as const },
+  mapWrap: {
+    marginHorizontal: 16, borderRadius: 16, overflow: "hidden",
+    borderWidth: 1, borderColor: Colors.border, marginBottom: 10,
+  },
+  mapLoading: {
+    height: 380, backgroundColor: Colors.surface,
+    alignItems: "center", justifyContent: "center", gap: 12,
+  },
+  mapLoadingText: { color: Colors.textMuted, fontSize: 14 },
+  legendRow: { flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 16, marginBottom: 4 },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
   legendDot: { width: 10, height: 10, borderRadius: 5 },
   legendText: { color: Colors.textMuted, fontSize: 12 },
-  empCard: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: Colors.surface, borderRadius: 14, padding: 14, marginHorizontal: 16, marginTop: 12, borderWidth: 1, borderColor: Colors.secondary },
-  statusDot: { width: 12, height: 12, borderRadius: 6 },
-  empName: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
-  empMeta: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
-  empCoords: { fontSize: 11, color: Colors.textMuted, marginTop: 2 },
-  closeText: { color: Colors.secondary, fontWeight: "700" as const, fontSize: 13 },
-  sectionTitle: { fontSize: 14, fontWeight: "700" as const, color: Colors.textMuted, marginHorizontal: 16, marginTop: 20, marginBottom: 10, textTransform: "uppercase" as const, letterSpacing: 0.5 },
+  lastUpdated: { flex: 1, textAlign: "right", fontSize: 11, color: Colors.textMuted, fontStyle: "italic" },
+  empDetailCard: {
+    backgroundColor: Colors.surface, borderRadius: 14, padding: 14,
+    marginHorizontal: 16, marginBottom: 12, borderWidth: 1, borderColor: Colors.secondary,
+  },
+  empDetailHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
+  statusBadge: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
+  statusDot: { width: 8, height: 8, borderRadius: 4 },
+  statusText: { fontSize: 12, fontWeight: "700" as const },
+  closeText: { color: Colors.textMuted, fontSize: 13, fontWeight: "600" as const },
+  empDetailName: { fontSize: 16, fontWeight: "800" as const, color: Colors.text, marginBottom: 3 },
+  empDetailMeta: { fontSize: 13, color: Colors.textMuted, marginBottom: 5 },
+  empDetailTarget: { flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 3 },
+  empDetailTargetText: { fontSize: 13, color: Colors.secondary, fontWeight: "600" as const },
+  empDetailCoords: { fontSize: 12, color: Colors.textMuted, marginBottom: 2 },
+  empDetailTime: { fontSize: 11, color: Colors.textMuted, fontStyle: "italic" },
+  sectionTitle: {
+    fontSize: 13, fontWeight: "700" as const, color: Colors.textMuted,
+    marginHorizontal: 16, marginTop: 20, marginBottom: 10,
+    textTransform: "uppercase" as const, letterSpacing: 0.5,
+  },
   quickGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10, paddingHorizontal: 16 },
-  quickItem: { width: "31%", backgroundColor: Colors.surface, borderRadius: 14, paddingVertical: 14, alignItems: "center", borderWidth: 1, borderColor: Colors.border, gap: 8 },
+  quickItem: {
+    width: "31%", backgroundColor: Colors.surface, borderRadius: 14,
+    paddingVertical: 14, alignItems: "center", borderWidth: 1, borderColor: Colors.border, gap: 6,
+  },
   quickIcon: { width: 44, height: 44, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  quickLabel: { fontSize: 12, fontWeight: "600" as const, color: Colors.text },
+  quickLabel: { fontSize: 11, fontWeight: "600" as const, color: Colors.text, textAlign: "center" },
+  quickBadge: {
+    position: "absolute", top: 8, right: 8,
+    backgroundColor: Colors.warning, borderRadius: 10,
+    minWidth: 18, height: 18, alignItems: "center", justifyContent: "center", paddingHorizontal: 4,
+  },
+  quickBadgeText: { color: "#fff", fontSize: 10, fontWeight: "800" as const },
   list: { paddingHorizontal: 16, gap: 8 },
-  empRow: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: Colors.surface, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: Colors.border },
-  targetTag: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(0,200,151,0.1)", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12 },
-  targetTagDanger: { backgroundColor: "rgba(230,57,70,0.1)" },
+  loadingBox: { padding: 24, alignItems: "center", gap: 8 },
+  loadingText: { color: Colors.textMuted, fontSize: 14 },
+  emptyBox: { padding: 24, alignItems: "center", gap: 8 },
+  emptyText: { color: Colors.textMuted, fontSize: 14, textAlign: "center", lineHeight: 20 },
+  empRow: {
+    flexDirection: "row", alignItems: "center", gap: 12,
+    backgroundColor: Colors.surface, borderRadius: 12, padding: 12,
+    borderWidth: 1, borderColor: Colors.border,
+  },
+  empRowActive: { borderColor: Colors.secondary, backgroundColor: "rgba(0,200,151,0.06)" },
+  empName: { fontSize: 14, fontWeight: "700" as const, color: Colors.text },
+  empMeta: { fontSize: 12, color: Colors.textMuted, marginTop: 1 },
+  targetTag: {
+    flexDirection: "row", alignItems: "center", gap: 4,
+    backgroundColor: "rgba(0,200,151,0.1)", paddingHorizontal: 8, paddingVertical: 4,
+    borderRadius: 12, maxWidth: 120,
+  },
   targetTagText: { fontSize: 11, fontWeight: "700" as const, color: Colors.secondary },
+  offlineLabel: {
+    fontSize: 12, fontWeight: "700" as const, color: Colors.textMuted,
+    textTransform: "uppercase" as const, letterSpacing: 0.5, marginTop: 8, marginBottom: 4,
+  },
+  offlineTag: { fontSize: 11, color: Colors.textMuted, fontWeight: "600" as const },
 });

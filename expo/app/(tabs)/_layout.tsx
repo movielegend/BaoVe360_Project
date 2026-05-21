@@ -38,7 +38,7 @@ export default function TabLayout() {
         options={{
           title: "Chấm công",
           tabBarIcon: ({ color }) => <Camera size={22} color={color} />,
-          href: isManager ? null : "/(tabs)",
+          href: isAdmin ? null : "/(tabs)",
         }}
       />
       <Tabs.Screen
@@ -46,13 +46,13 @@ export default function TabLayout() {
         options={{
           title: "Lịch sử",
           tabBarIcon: ({ color }) => <Clock size={22} color={color} />,
-          href: isManager ? null : "/history",
+          href: isAdmin ? null : "/history",
         }}
       />
       <Tabs.Screen
         name="schedule"
         options={{
-          title: isLeader ? "Phân ca" : "Lịch làm",
+          title: isLeader ? "Lịch đội" : "Lịch làm",
           tabBarIcon: ({ color }) => <CalendarDays size={22} color={color} />,
           href: isAdmin ? null : "/schedule",
         }}

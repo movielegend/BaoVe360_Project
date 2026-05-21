@@ -77,8 +77,8 @@ export default function AdminMapScreen() {
               ))}
             </View>
 
-            {TARGETS.map((t) => (
-              <View key={t.id} style={[styles.targetMarker, { left: toX(t.lng) - 24, top: toY(t.lat) - 24 }]}>
+            {TARGETS.map((t, idx) => (
+              <View key={`map-target-${t.id}-${idx}`} style={[styles.targetMarker, { left: toX(t.lng) - 24, top: toY(t.lat) - 24 }]}>
                 <View style={[styles.targetDot, { borderColor: Colors.secondary }]}>
                   <MapPin size={14} color={Colors.secondary} />
                 </View>
@@ -87,9 +87,9 @@ export default function AdminMapScreen() {
               </View>
             ))}
 
-            {MOCK_LOCATIONS.map((emp) => (
+            {MOCK_LOCATIONS.map((emp, idx) => (
               <TouchableOpacity
-                key={emp.id}
+                key={`map-marker-${emp.id}-${idx}`}
                 style={[styles.empMarker, { left: toX(emp.lng) - 16, top: toY(emp.lat) - 16 }]}
                 onPress={() => setSelectedEmployee(emp)}
               >
@@ -105,9 +105,9 @@ export default function AdminMapScreen() {
 
       <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
         <Text style={styles.listTitle}>Danh sách nhân viên đang trực</Text>
-        {MOCK_LOCATIONS.map((emp) => (
+        {MOCK_LOCATIONS.map((emp, idx) => (
           <TouchableOpacity
-            key={emp.id}
+            key={`map-list-${emp.id}-${idx}`}
             style={[styles.empCard, selectedEmployee?.id === emp.id && styles.empCardActive]}
             onPress={() => setSelectedEmployee(emp)}
           >

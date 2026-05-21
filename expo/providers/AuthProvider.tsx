@@ -1,7 +1,8 @@
 import createContextHook from "@nkzw/create-context-hook";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { API } from "@/constants/api";
+import * as Location from "expo-location";
 
 export type UserRole = "admin" | "employee" | "leader";
 
@@ -10,6 +11,7 @@ export interface User {
   userCode: string;
   name: string;
   phone: string;
+  email?: string | null;
   idCard: string;
   role: UserRole;
   title: string;
@@ -33,6 +35,24 @@ interface AuthState {
 export const [AuthProvider, useAuth] = createContextHook<AuthState>(() => {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const locationTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const locationBusyRef = useRef<boolean>(false);
+
+  const stopLocationPresence = useCallback(async (u?: User | null) => {
+    if (locationTimerRef.current) {
+      clearInterval(locationTimerRef.current);
+      locationTimerRef.current = null;
+    }
+    const cur = u ?? user;
+    if (cur?.token && cur.role !== "admin") {
+      try {
+        await fetch(API.LOCATION.OFFLINE, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${cur.token}` },
+        });
+      } catch {}
+    }
+  }, [user]);
 
   useEffect(() => {
     AsyncStorage.getItem("@auth_user")
@@ -80,6 +100,7 @@ export const [AuthProvider, useAuth] = createContextHook<AuthState>(() => {
           userCode: data.user.userCode,
           name: data.user.name,
           phone: data.user.phone,
+          email: data.user.email ?? null,
           idCard: data.user.idCard,
           role: data.user.role as UserRole,
           title: data.user.title,
@@ -102,9 +123,10 @@ export const [AuthProvider, useAuth] = createContextHook<AuthState>(() => {
   );
 
   const logout = useCallback(async () => {
+    await stopLocationPresence(user);
     await AsyncStorage.removeItem("@auth_user");
     setUser(null);
-  }, []);
+  }, [stopLocationPresence, user]);
 
   const changePassword = useCallback(
     async (oldPwd: string, newPwd: string) => {
@@ -122,6 +144,47 @@ export const [AuthProvider, useAuth] = createContextHook<AuthState>(() => {
     },
     [user]
   );
+
+  useEffect(() => {
+    if (!user?.token) return;
+    if (user.role === "admin") return;
+
+    let cancelled = false;
+
+    const send = async () => {
+      if (cancelled) return;
+      if (locationBusyRef.current) return;
+      locationBusyRef.current = true;
+      try {
+        const perm = await Location.getForegroundPermissionsAsync();
+        if (!perm.granted) {
+          const req = await Location.requestForegroundPermissionsAsync();
+          if (!req.granted) return;
+        }
+        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        const { latitude, longitude, accuracy } = pos.coords;
+        await fetch(API.LOCATION.UPDATE, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${user.token}`,
+          },
+          body: JSON.stringify({ lat: latitude, lng: longitude, accuracy: accuracy ?? null }),
+        });
+      } catch {
+      } finally {
+        locationBusyRef.current = false;
+      }
+    };
+
+    send();
+    locationTimerRef.current = setInterval(send, 60000);
+
+    return () => {
+      cancelled = true;
+      stopLocationPresence(user);
+    };
+  }, [stopLocationPresence, user]);
 
   return {
     user,

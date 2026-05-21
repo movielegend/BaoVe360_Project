@@ -1,19 +1,71 @@
 import Colors from "@/constants/colors";
-import { MOCK_DATA } from "@/constants/api";
+import { API } from "@/constants/api";
 import { useAuth } from "@/providers/AuthProvider";
-import React from "react";
-import { View, Text, StyleSheet, ScrollView } from "react-native";
+import { useFocusEffect } from "expo-router";
+import React, { useCallback, useState } from "react";
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator } from "react-native";
 import { Wallet, Clock, TrendingUp, TrendingDown, Calendar } from "lucide-react-native";
+
+interface PayrollRow {
+  id: number;
+  monthYear: string;
+  totalHours: number;
+  normalHours: number;
+  otHours: number;
+  nightHours: number;
+  lateMinutes: number;
+  earlyMinutes: number;
+  baseSalary: number;
+  otSalary: number;
+  nightSalary: number;
+  bonus?: number;
+  deduction?: number;
+  totalSalary: number;
+  status: string;
+}
 
 export default function SalaryScreen() {
   const { user } = useAuth();
-  const salary = MOCK_DATA.SALARY;
+  const [overview, setOverview] = useState<PayrollRow | null>(null);
+  const [history, setHistory] = useState<PayrollRow[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+
+  const fetchSalary = useCallback(async () => {
+    try {
+      setIsLoading(true);
+      const [ovRes, detailRes] = await Promise.all([
+        fetch(API.SALARY.OVERVIEW, { headers: { Authorization: `Bearer ${user?.token}` } }),
+        fetch(API.SALARY.DETAIL, { headers: { Authorization: `Bearer ${user?.token}` } }),
+      ]);
+      if (ovRes.ok) setOverview((await ovRes.json()) || null);
+      if (detailRes.ok) setHistory((await detailRes.json()) || []);
+    } catch (e) {
+    } finally {
+      setIsLoading(false);
+    }
+  }, [user?.token]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchSalary();
+    }, [fetchSalary])
+  );
+
+  const monthLabel = overview?.monthYear || `${String(new Date().getMonth() + 1).padStart(2, "0")}/${new Date().getFullYear()}`;
+  const totalSalary = overview?.totalSalary || 0;
+  const totalHours = overview?.totalHours || 0;
+  const normalHours = overview?.normalHours || 0;
+  const otHours = overview?.otHours || 0;
+  const nightHours = overview?.nightHours || 0;
+  const lateMinutes = overview?.lateMinutes || 0;
+  const earlyMinutes = overview?.earlyMinutes || 0;
+  const avgRate = totalHours > 0 ? Math.round((overview?.baseSalary || 0) / totalHours) : 0;
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Bảng lương</Text>
-        <Text style={styles.headerSubtitle}>Tháng {salary.month}</Text>
+        <Text style={styles.headerSubtitle}>Tháng {monthLabel}</Text>
       </View>
 
       <View style={styles.overviewCard}>
@@ -22,28 +74,35 @@ export default function SalaryScreen() {
           <Text style={styles.overviewTitle}>Tạm tính lương</Text>
         </View>
         <Text style={styles.salaryAmount}>
-          {salary.estimatedSalary.toLocaleString("vi-VN")} <Text style={styles.currency}>VNĐ</Text>
+          {totalSalary.toLocaleString("vi-VN")} <Text style={styles.currency}>VNĐ</Text>
         </Text>
         <View style={styles.rateRow}>
           <Text style={styles.rateLabel}>Đơn giá giờ:</Text>
-          <Text style={styles.rateValue}>{salary.targetRate.toLocaleString("vi-VN")}đ/h</Text>
+          <Text style={styles.rateValue}>{avgRate.toLocaleString("vi-VN")}đ/h</Text>
         </View>
       </View>
+
+      {isLoading && (
+        <View style={styles.loading}>
+          <ActivityIndicator size="small" color={Colors.secondary} />
+          <Text style={styles.loadingText}>Đang tải dữ liệu...</Text>
+        </View>
+      )}
 
       <View style={styles.statsGrid}>
         <View style={styles.statCard}>
           <Clock size={18} color={Colors.secondary} />
-          <Text style={styles.statValue}>{salary.totalHours}h</Text>
+          <Text style={styles.statValue}>{totalHours}h</Text>
           <Text style={styles.statLabelSmall}>Tổng giờ</Text>
         </View>
         <View style={styles.statCard}>
           <TrendingUp size={18} color={Colors.success} />
-          <Text style={styles.statValue}>{salary.otHours}h</Text>
+          <Text style={styles.statValue}>{otHours}h</Text>
           <Text style={styles.statLabelSmall}>Tăng ca</Text>
         </View>
         <View style={styles.statCard}>
           <TrendingDown size={18} color={Colors.warning} />
-          <Text style={styles.statValue}>{salary.lateMinutes}p</Text>
+          <Text style={styles.statValue}>{lateMinutes}p</Text>
           <Text style={styles.statLabelSmall}>Đi trễ</Text>
         </View>
       </View>
@@ -52,41 +111,37 @@ export default function SalaryScreen() {
         <Text style={styles.sectionTitle}>Chi tiết giờ làm</Text>
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Giờ làm thường</Text>
-          <Text style={styles.detailValue}>{salary.normalHours} giờ</Text>
+          <Text style={styles.detailValue}>{normalHours} giờ</Text>
         </View>
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Tăng ca (OT)</Text>
-          <Text style={styles.detailValue}>{salary.otHours} giờ x 1.5x</Text>
+          <Text style={styles.detailValue}>{otHours} giờ</Text>
         </View>
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Ca đêm</Text>
-          <Text style={styles.detailValue}>{salary.nightHours} giờ x 1.3x</Text>
+          <Text style={styles.detailValue}>{nightHours} giờ</Text>
         </View>
         <View style={styles.divider} />
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Trừ đi trễ</Text>
-          <Text style={[styles.detailValue, styles.negative]}>-{salary.lateMinutes} phút</Text>
+          <Text style={[styles.detailValue, styles.negative]}>-{lateMinutes} phút</Text>
         </View>
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Trừ về sớm</Text>
-          <Text style={[styles.detailValue, styles.negative]}>-{salary.earlyMinutes} phút</Text>
+          <Text style={[styles.detailValue, styles.negative]}>-{earlyMinutes} phút</Text>
         </View>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Lịch sử chấm công gần đây</Text>
-        {[
-          { date: "28/04", in: "21:55", out: "06:05", hours: "8h10p" },
-          { date: "27/04", in: "21:50", out: "06:00", hours: "8h10p" },
-          { date: "26/04", in: "06:00", out: "14:05", hours: "8h05p" },
-        ].map((item, idx) => (
-          <View key={idx} style={styles.historyRow}>
+        <Text style={styles.sectionTitle}>Lịch sử lương</Text>
+        {history.slice(0, 6).map((item) => (
+          <View key={item.id} style={styles.historyRow}>
             <View style={styles.historyDate}>
               <Calendar size={14} color={Colors.secondary} />
-              <Text style={styles.historyDateText}>{item.date}</Text>
+              <Text style={styles.historyDateText}>{item.monthYear}</Text>
             </View>
-            <Text style={styles.historyTime}>In: {item.in} · Out: {item.out}</Text>
-            <Text style={styles.historyHours}>{item.hours}</Text>
+            <Text style={styles.historyTime}>{item.totalHours}h · OT {item.otHours}h</Text>
+            <Text style={styles.historyHours}>{(item.totalSalary || 0).toLocaleString("vi-VN")}đ</Text>
           </View>
         ))}
       </View>
@@ -106,6 +161,8 @@ const styles = StyleSheet.create({
   scroll: {
     paddingBottom: 24,
   },
+  loading: { marginHorizontal: 16, marginBottom: 10, flexDirection: "row", alignItems: "center", gap: 8 },
+  loadingText: { fontSize: 12, color: Colors.textMuted, fontWeight: "600" as const },
   header: {
     paddingHorizontal: 16,
     paddingTop: 20,

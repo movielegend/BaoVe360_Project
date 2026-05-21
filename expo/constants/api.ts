@@ -36,6 +36,9 @@ export const API = {
     REGISTER: `${BASE_URL}/auth/register`,
     REGISTER_WITH_IMAGES: `${BASE_URL}/auth/register-with-images`,
     FORGOT_PASSWORD: `${BASE_URL}/auth/forgot-password`,
+    OTP_SEND: `${BASE_URL}/auth/otp/send`,
+    OTP_VERIFY_REGISTER: `${BASE_URL}/auth/otp/verify-register`,
+    OTP_RESET_PASSWORD: `${BASE_URL}/auth/otp/reset-password`,
     CHANGE_PASSWORD: `${BASE_URL}/auth/change-password`,
     PROFILE: `${BASE_URL}/auth/profile`,
   },
@@ -44,6 +47,13 @@ export const API = {
     HISTORY: `${BASE_URL}/checkin/history`,
     HISTORY_BY_USER: (userId: number) => `${BASE_URL}/checkin/history/${userId}`,
     OFFLINE_SYNC: `${BASE_URL}/checkin/sync`,
+  },
+  FACE: {
+    ME: `${BASE_URL}/face-data/me`,
+    REGISTER: `${BASE_URL}/face-data/register`,
+    SYNC_EMBEDDING: `${BASE_URL}/face-data/sync-embedding`,
+    COMPUTE: `${BASE_URL}/face-data/compute-embedding`,
+    VERIFY: `${BASE_URL}/face-data/verify`,
   },
   TARGETS: {
     LIST: `${BASE_URL}/targets`,
@@ -60,6 +70,7 @@ export const API = {
   SCHEDULE: {
     LIST: `${BASE_URL}/schedule`,
     REQUESTS: `${BASE_URL}/schedule/requests`,
+    REQUEST: (id: number) => `${BASE_URL}/schedule/requests/${id}`,
   },
   EQUIPMENT: {
     LIST: `${BASE_URL}/equipment`,
@@ -76,22 +87,29 @@ export const API = {
   LOCATION: {
     UPDATE: `${BASE_URL}/location/update`,
     EMPLOYEES: `${BASE_URL}/location/employees`,
+    OFFLINE: `${BASE_URL}/location/offline`,
   },
   ADMIN: {
     DASHBOARD: `${BASE_URL}/admin/dashboard`,
     USERS: `${BASE_URL}/users`,
+    USER: (id: number) => `${BASE_URL}/users/${id}`,
     APPROVE_USER: (id: number) => `${BASE_URL}/users/${id}/approve`,
+    ASSIGN_LEADER: (id: number) => `${BASE_URL}/users/${id}/leader`,
+    LIST_LEADERS: `${BASE_URL}/leaders`,
     PENDING_REGISTRATIONS: `${BASE_URL}/admin/pending-registrations`,
     APPROVE_REGISTRATION: (id: number) => `${BASE_URL}/admin/pending-registrations/${id}/approve`,
     REJECT_REGISTRATION: (id: number) => `${BASE_URL}/admin/pending-registrations/${id}/reject`,
     PAYROLL: `${BASE_URL}/admin/payroll`,
     GENERATE_PAYROLL: `${BASE_URL}/admin/payroll/generate`,
     INVENTORY: `${BASE_URL}/admin/inventory`,
+    INVENTORY_ASSIGN: (id: number | string) => `${BASE_URL}/admin/inventory/${id}/assign`,
+    INVENTORY_RETURN: (id: number | string) => `${BASE_URL}/admin/inventory/${id}/return`,
     EQUIPMENT_REPORTS: `${BASE_URL}/admin/equipment-reports`,
     APPROVE_EQUIPMENT_REPORT: (id: number) => `${BASE_URL}/admin/equipment-reports/${id}/approve`,
+    REJECT_EQUIPMENT_REPORT: (id: number) => `${BASE_URL}/admin/equipment-reports/${id}/reject`,
     UPDATE_USER: (id: number) => `${BASE_URL}/users/${id}`,
-    SHIFTS: `${BASE_URL}/admin/shifts`, // <-- THÊM DÒNG NÀY
-    SHIFT: (id: number) => `${BASE_URL}/admin/shifts/${id}`, // <-- THÊM DÒNG NÀY
+    SHIFTS: `${BASE_URL}/admin/shifts`,
+    SHIFT: (id: number) => `${BASE_URL}/admin/shifts/${id}`,
     CHECKIN_HISTORY: `${BASE_URL}/admin/checkin-history`,
     CHECKIN_DELETE: (id: number) => `${BASE_URL}/admin/checkins/${id}`,
   },

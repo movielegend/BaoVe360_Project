@@ -10,7 +10,7 @@ import {
   TouchableOpacity,
   Alert,
 } from "react-native";
-import { Phone, CreditCard, Briefcase, Calendar, LogOut, ChevronRight, Shield, Lock, Bell } from "lucide-react-native";
+import { Phone, Mail, CreditCard, Briefcase, Calendar, LogOut, ChevronRight, Shield, Lock, Bell } from "lucide-react-native";
 
 export default function ProfileScreen() {
   const { user, logout, isAdmin } = useAuth();
@@ -52,6 +52,7 @@ export default function ProfileScreen() {
         <Text style={styles.sectionTitle}>Thông tin cá nhân</Text>
         <View style={styles.infoCard}>
           <InfoRow icon={<Phone size={18} color={Colors.secondary} />} label="Số điện thoại" value={user?.phone ?? "-"} />
+          <InfoRow icon={<Mail size={18} color={Colors.secondary} />} label="Email" value={user?.email ?? "—"} />
           <InfoRow icon={<CreditCard size={18} color={Colors.secondary} />} label="CCCD" value={user?.idCard ?? "-"} />
           <InfoRow icon={<Briefcase size={18} color={Colors.secondary} />} label="Chức danh" value={user?.title ?? "-"} />
           <InfoRow icon={<Calendar size={18} color={Colors.secondary} />} label="Ngày vào làm" value={user?.joinDate ?? "-"} />

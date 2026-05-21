@@ -1,4 +1,8 @@
 {
+  "scripts": {
+    "face-models": "node backend/scripts/download-face-models.js",
+    "server": "node backend/server.js"
+  },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "body-parser": "^2.2.2",
@@ -8,9 +12,11 @@
     "expo-av": "^16.0.8",
     "expo-haptics": "^55.0.14",
     "express": "^5.2.1",
+    "jpeg-js": "^0.4.4",
     "jsonwebtoken": "^9.0.3",
     "mssql": "^12.5.2",
     "multer": "^2.1.1",
+    "nodemailer": "^8.0.7",
     "react-native": "^0.85.3",
     "react-native-safe-area-context": "^5.7.0",
     "react-native-screens": "^4.24.0",

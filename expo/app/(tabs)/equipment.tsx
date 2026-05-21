@@ -1,5 +1,6 @@
 import Colors from "@/constants/colors";
 import { API } from "@/constants/api";
+import TapImage from "@/components/TapImage";
 import { useFocusEffect } from "expo-router";
 import React, { useState, useCallback } from "react";
 import { CameraView, useCameraPermissions } from "expo-camera";
@@ -205,7 +206,7 @@ export default function EquipmentScreen() {
                 <View key={item.id} style={styles.itemCard}>
                   <View style={styles.itemRow}>
                     {item.imageUrl ? (
-                    <Image source={{ uri: item.imageUrl.startsWith('http') ? item.imageUrl : `${API.BASE_URL.replace('/api', '')}${item.imageUrl}` }} style={styles.itemImage} />
+                    <TapImage uri={item.imageUrl} style={styles.itemImage} label={item.name} />
                   ) : (
                     <View style={styles.itemIcon}>
                       <Package size={22} color={Colors.secondary} />
@@ -279,12 +280,12 @@ export default function EquipmentScreen() {
 
             <Text style={styles.modalLabel}>Ảnh minh chứng</Text>
             {photoUri ? (
-              <TouchableOpacity style={styles.photoPreview} onPress={() => setPhotoUri(null)}>
-                <Image source={{ uri: photoUri }} style={styles.photoImage} />
-                <View style={styles.photoDelete}>
+              <View style={styles.photoPreview}>
+                <TapImage uri={photoUri} style={styles.photoImage} showZoomHint label="Ảnh minh chứng" />
+                <TouchableOpacity style={styles.photoDelete} onPress={() => setPhotoUri(null)}>
                   <X size={16} color="#fff" />
-                </View>
-              </TouchableOpacity>
+                </TouchableOpacity>
+              </View>
             ) : (
               <TouchableOpacity style={styles.cameraBtn} onPress={openCamera}>
                 <Camera size={18} color={Colors.text} />

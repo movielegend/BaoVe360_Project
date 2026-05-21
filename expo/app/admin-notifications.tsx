@@ -1,8 +1,8 @@
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
 import { useSharedData } from "@/providers/SharedDataProvider";
-import { useRouter } from "expo-router";
-import React from "react";
+import { useRouter, useFocusEffect } from "expo-router";
+import React, { useState, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -10,14 +10,59 @@ import {
   ScrollView,
   TouchableOpacity,
   Alert,
-  Platform,
+  ActivityIndicator,
 } from "react-native";
 import { ChevronLeft, Home, Bell, Package, UserCheck, Clock, CheckCircle, Trash2, KeyRound, X, Send } from "lucide-react-native";
+import { API } from "@/constants/api";
+import { notify } from "@/utils/notify";
+import { formatRequestApplyDate, formatVietnamDateTime } from "@/utils/dateTime";
+
+interface ScheduleRequest {
+  id: number;
+  requestType: "leave" | "swap" | "ot";
+  title: string | null;
+  description: string | null;
+  requestDate: string | null;
+  createdAt?: string | null;
+  status: string;
+  fullName?: string;
+  userCode?: string;
+}
 
 export default function AdminNotificationsScreen() {
   const router = useRouter();
-  const { isAdmin, isLeader } = useAuth();
-  const { notifications, markNotificationRead, clearNotifications, leaveRequests, decideLeaveRequest } = useSharedData();
+  const { user, isAdmin, isLeader } = useAuth();
+  const { notifications, markNotificationRead, clearNotifications } = useSharedData();
+  const [pendingRequests, setPendingRequests] = useState<ScheduleRequest[]>([]);
+  const [loadingRequests, setLoadingRequests] = useState(true);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const fetchPendingRequests = useCallback(async () => {
+    if (!user?.token) return;
+    try {
+      const res = await fetch(`${API.SCHEDULE.REQUESTS}?status=pending`, {
+        headers: { Authorization: `Bearer ${user.token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setPendingRequests(Array.isArray(data) ? data : []);
+      }
+    } catch (e) {
+      console.error("fetchPendingRequests", e);
+    } finally {
+      setLoadingRequests(false);
+    }
+  }, [user?.token]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchPendingRequests();
+      pollRef.current = setInterval(fetchPendingRequests, 12000);
+      return () => {
+        if (pollRef.current) clearInterval(pollRef.current);
+      };
+    }, [fetchPendingRequests])
+  );
 
   if (!isAdmin && !isLeader) {
     return (
@@ -41,6 +86,32 @@ export default function AdminNotificationsScreen() {
     ]);
   };
 
+  const decideRequest = async (id: number, status: "approved" | "rejected") => {
+    if (!user?.token) return;
+    try {
+      const res = await fetch(API.SCHEDULE.REQUEST(id), {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({ status }),
+      });
+      if (res.ok) {
+        await notify({
+          title: status === "approved" ? "Đã duyệt yêu cầu" : "Đã từ chối",
+          message: "Cập nhật thành công",
+        });
+        fetchPendingRequests();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        Alert.alert("Lỗi", data?.error || "Không thể cập nhật yêu cầu");
+      }
+    } catch {
+      Alert.alert("Lỗi", "Không thể kết nối server");
+    }
+  };
+
   const getIcon = (type: string) => {
     switch (type) {
       case "registration": return <UserCheck size={18} color="#3B82F6" />;
@@ -51,7 +122,8 @@ export default function AdminNotificationsScreen() {
     }
   };
 
-  const pendingLeaves = leaveRequests.filter((r) => r.status === "pending");
+  const requestLabel = (t: string) =>
+    t === "leave" ? "Xin nghỉ phép" : t === "swap" ? "Đổi ca" : "Đăng ký OT";
 
   return (
     <View style={styles.container}>
@@ -71,31 +143,42 @@ export default function AdminNotificationsScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.list}>
-        {pendingLeaves.length > 0 && (
-          <>
-            <Text style={styles.sectionLabel}>Yêu cầu chờ duyệt ({pendingLeaves.length})</Text>
-            {pendingLeaves.map((r) => (
-              <View key={r.id} style={[styles.card, styles.cardUnread]}>
-                <View style={styles.iconBox}><Send size={18} color={Colors.warning} /></View>
-                <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={styles.title}>{r.type === "leave" ? "Xin nghỉ phép" : r.type === "swap" ? "Đổi ca" : "Đăng ký OT"} · {r.userName}</Text>
-                  <Text style={styles.message}>Ngày: {r.date}</Text>
-                  <Text style={styles.message}>Lý do: {r.reason}</Text>
-                  <View style={styles.rowBtns}>
-                    <TouchableOpacity style={styles.rejectBtn} onPress={() => decideLeaveRequest(r.id, "rejected")}>
-                      <X size={14} color={Colors.danger} /><Text style={[styles.btnText, { color: Colors.danger }]}>Từ chối</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={styles.approveBtn} onPress={() => decideLeaveRequest(r.id, "approved")}>
-                      <CheckCircle size={14} color="#fff" /><Text style={[styles.btnText, { color: "#fff" }]}>Đồng ý</Text>
-                    </TouchableOpacity>
-                  </View>
+        <Text style={styles.sectionLabel}>
+          Yêu cầu chờ duyệt ({loadingRequests ? "..." : pendingRequests.length})
+        </Text>
+        {loadingRequests ? (
+          <ActivityIndicator color={Colors.secondary} style={{ marginVertical: 16 }} />
+        ) : pendingRequests.length === 0 ? (
+          <Text style={styles.emptyHint}>Không có yêu cầu chờ duyệt</Text>
+        ) : (
+          pendingRequests.map((r) => (
+            <View key={`pending-req-${r.id}`} style={[styles.card, styles.cardUnread]}>
+              <View style={styles.iconBox}><Send size={18} color={Colors.warning} /></View>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={styles.title}>
+                  {requestLabel(r.requestType)} · {r.fullName || r.userCode || "NV"}
+                </Text>
+                <Text style={styles.message}>
+                  Ngày áp dụng: <Text style={styles.bold}>{formatRequestApplyDate(r.requestDate)}</Text>
+                </Text>
+                <Text style={styles.message}>
+                  Gửi lúc: <Text style={styles.bold}>{formatVietnamDateTime(r.createdAt)}</Text>
+                </Text>
+                <Text style={styles.message}>{r.description || r.title}</Text>
+                <View style={styles.rowBtns}>
+                  <TouchableOpacity style={styles.rejectBtn} onPress={() => decideRequest(r.id, "rejected")}>
+                    <X size={14} color={Colors.danger} /><Text style={[styles.btnText, { color: Colors.danger }]}>Từ chối</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.approveBtn} onPress={() => decideRequest(r.id, "approved")}>
+                    <CheckCircle size={14} color="#fff" /><Text style={[styles.btnText, { color: "#fff" }]}>Đồng ý</Text>
+                  </TouchableOpacity>
                 </View>
               </View>
-            ))}
-          </>
+            </View>
+          ))
         )}
 
-        <Text style={[styles.sectionLabel, { marginTop: pendingLeaves.length > 0 ? 16 : 0 }]}>Thông báo</Text>
+        <Text style={[styles.sectionLabel, { marginTop: 16 }]}>Thông báo</Text>
         {adminNotes.length === 0 ? (
           <View style={styles.empty}>
             <CheckCircle size={48} color={Colors.success} />
@@ -103,7 +186,7 @@ export default function AdminNotificationsScreen() {
           </View>
         ) : (
           adminNotes.map((n) => (
-            <TouchableOpacity key={n.id} style={[styles.card, !n.isRead && styles.cardUnread]} onPress={() => handlePress(n.id, n.route)}>
+            <TouchableOpacity key={`note-${n.id}`} style={[styles.card, !n.isRead && styles.cardUnread]} onPress={() => handlePress(n.id, n.route)}>
               <View style={styles.iconBox}>{getIcon(n.type)}</View>
               <View style={{ flex: 1, gap: 4 }}>
                 <View style={styles.titleRow}>
@@ -111,7 +194,7 @@ export default function AdminNotificationsScreen() {
                   {!n.isRead && <View style={styles.unreadDot} />}
                 </View>
                 <Text style={styles.message}>{n.message}</Text>
-                <Text style={styles.time}>{n.createdAt}</Text>
+                <Text style={styles.time}>{formatVietnamDateTime(n.createdAt)}</Text>
               </View>
             </TouchableOpacity>
           ))
@@ -123,25 +206,27 @@ export default function AdminNotificationsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.primary },
-  unauthorized: { flex: 1, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
-  unauthorizedText: { color: Colors.danger, fontSize: 16 },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 12 },
-  backBtn: { padding: 4 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingTop: 52, paddingBottom: 12 },
   headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
-  list: { padding: 16, paddingBottom: 24 },
-  sectionLabel: { color: Colors.textMuted, fontSize: 12, fontWeight: "700" as const, marginBottom: 8, textTransform: "uppercase" as const, letterSpacing: 0.5 },
-  empty: { alignItems: "center", justifyContent: "center", paddingVertical: 60 },
-  emptyText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
+  backBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.surface, alignItems: "center", justifyContent: "center" },
+  list: { padding: 16, paddingBottom: 32 },
+  sectionLabel: { fontSize: 14, fontWeight: "700" as const, color: Colors.textMuted, marginBottom: 8 },
+  emptyHint: { color: Colors.textMuted, fontSize: 13, marginBottom: 8 },
   card: { flexDirection: "row", gap: 12, backgroundColor: Colors.surface, borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
-  cardUnread: { borderColor: Colors.secondary, backgroundColor: "rgba(0,200,151,0.05)" },
-  iconBox: { width: 40, height: 40, borderRadius: 12, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
+  cardUnread: { borderColor: Colors.secondary },
+  iconBox: { width: 36, height: 36, borderRadius: 10, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  title: { fontSize: 14, fontWeight: "700" as const, color: Colors.text, flexShrink: 1 },
+  title: { fontSize: 15, fontWeight: "700" as const, color: Colors.text, flex: 1 },
+  message: { fontSize: 13, color: Colors.textMuted },
+  bold: { fontWeight: "700" as const, color: Colors.text },
+  time: { fontSize: 11, color: Colors.textMuted },
   unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Colors.secondary },
-  message: { fontSize: 13, color: Colors.textMuted, lineHeight: 18 },
-  time: { fontSize: 11, color: Colors.textMuted, marginTop: 2 },
-  rowBtns: { flexDirection: "row", gap: 8, marginTop: 6 },
-  rejectBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 8, borderRadius: 8, backgroundColor: "rgba(230,57,70,0.1)", borderWidth: 1, borderColor: "rgba(230,57,70,0.3)" },
-  approveBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 8, borderRadius: 8, backgroundColor: Colors.success },
+  rowBtns: { flexDirection: "row", gap: 8, marginTop: 8 },
+  rejectBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: Colors.danger },
+  approveBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 8, borderRadius: 8, backgroundColor: Colors.secondary },
   btnText: { fontSize: 12, fontWeight: "700" as const },
+  empty: { alignItems: "center", padding: 32 },
+  emptyText: { color: Colors.textMuted, marginTop: 12 },
+  unauthorized: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: Colors.primary },
+  unauthorizedText: { color: Colors.danger, fontSize: 16, fontWeight: "700" as const },
 });

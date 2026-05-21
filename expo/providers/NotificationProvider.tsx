@@ -1,8 +1,11 @@
-import React, { createContext, useContext, useState, ReactNode } from 'react';
+import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Animated } from 'react-native';
 import { Platform } from "react-native";
 import { X } from 'lucide-react-native';
 import Colors from '@/constants/colors';
+import { useSharedData, AppNotification } from './SharedDataProvider';
+import { useAuth } from './AuthProvider';
+import { notify as playSound } from '@/utils/notify';
 
 interface Notification {
   id: string;
@@ -30,6 +33,9 @@ export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ childr
   const [notification, setNotification] = useState<Notification | null>(null);
   const [fadeAnim] = useState(new Animated.Value(0));
   const [slideAnim] = useState(new Animated.Value(-100));
+  const { notifications } = useSharedData();
+  const { user } = useAuth();
+  const lastNotificationIdRef = React.useRef<string | null>(null);
 
   const showNotification = (newNotification: Omit<Notification, 'id'>) => {
     const id = Date.now().toString();
@@ -47,6 +53,9 @@ export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ childr
         useNativeDriver: true,
       }),
     ]).start();
+
+    // Phát âm thanh và rung
+    playSound({ title: newNotification.title, message: newNotification.message }).catch(() => {});
 
     setTimeout(() => {
       hideNotification();
@@ -78,6 +87,51 @@ export const NotificationProvider: React.FC<{ children: ReactNode }> = ({ childr
       default: return Colors.secondary;
     }
   };
+
+  const mapAppNotificationType = (type: string): 'info' | 'success' | 'warning' | 'error' => {
+    switch (type) {
+      case 'registration_approved':
+      case 'leave_approved':
+      case 'dispatch':
+        return 'success';
+      case 'registration_rejected':
+      case 'leave_rejected':
+        return 'error';
+      case 'registration':
+      case 'leave_request':
+      case 'password_reset_request':
+      case 'equipment_report':
+      case 'broadcast':
+      case 'shift':
+      case 'salary':
+      case 'equipment':
+        return 'info';
+      default:
+        return 'info';
+    }
+  };
+
+  // Tự động hiển thị thông báo nổi khi có thông báo mới từ SharedData
+  useEffect(() => {
+    if (!user || notifications.length === 0) return;
+    
+    const userNotifications = notifications.filter((n) => 
+      n.toUserId == user.id || (n.toUserId === 'admin' && (user.role === 'admin' || user.role === 'leader')) || n.toUserId === 'all'
+    );
+    
+    if (userNotifications.length > 0) {
+      const latest = userNotifications[0];
+      if (latest.id !== lastNotificationIdRef.current && !latest.isRead) {
+        lastNotificationIdRef.current = latest.id;
+        showNotification({
+          title: latest.title,
+          message: latest.message,
+          type: mapAppNotificationType(latest.type),
+          route: latest.route,
+        });
+      }
+    }
+  }, [notifications, user]);
 
   return (
     <NotificationContext.Provider value={{ showNotification }}>

@@ -1,7 +1,7 @@
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter, useFocusEffect } from "expo-router";
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -33,7 +33,7 @@ import {
   Users,
 } from "lucide-react-native";
 import GoogleMapView from "@/components/GoogleMapView";
-import { API, TARGETS } from "@/constants/api"; // <-- THỂM TARGETS VÀO IMPORT
+import { API, TARGETS } from "@/constants/api";
 import { useNotification } from "@/providers/NotificationProvider";
 
 interface EmployeeFromAPI {
@@ -106,7 +106,6 @@ export default function AdminTargetsScreen() {
         headers: { "Authorization": `Bearer ${user?.token}` },
       });
       
-      
       console.log("✅ Response targets:", targetsRes.ok, targetsRes.status);
       
       if (targetsRes.ok) {
@@ -160,13 +159,6 @@ export default function AdminTargetsScreen() {
     }, [isAdmin, isLeader, user?.token])
   );
   
-  useEffect(() => {
-    if (pickerForId) {
-      setSelectedDispatchUserId(null);
-      if (isAdmin) fetchData();
-    }
-  }, [pickerForId]);
-
   if (!isAdmin && !isLeader) {
     return (
       <View style={styles.unauthorized}><Text style={styles.unauthorizedText}>Không có quyền</Text></View>
@@ -299,7 +291,8 @@ export default function AdminTargetsScreen() {
   const handleAssign = async () => {
     if (!isAdmin || !pickerFor || !selectedDispatchUserId) return;
     try {
-      const current = assignments[String(selectedDispatchUserId)];
+      const empKey = String(selectedDispatchUserId);
+      const current = assignments[empKey];
       if (current && current !== pickerFor.id) {
         const proceed = await new Promise((resolve) => {
           Alert.alert(
