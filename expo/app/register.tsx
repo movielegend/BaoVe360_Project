@@ -2,7 +2,7 @@ import Colors from "@/constants/colors";
 import { useRouter } from "expo-router";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImageManipulator from "expo-image-manipulator";
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useCallback } from "react";
 import {
   View,
   Text,
@@ -15,7 +15,6 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  Animated,
   Dimensions,
 } from "react-native";
 import {
@@ -29,11 +28,9 @@ import {
   Shield,
 } from "lucide-react-native";
 import { API } from "@/constants/api";
-import { FACE_HOLD_MS, FACE_CAPTURE_TICK_MS } from "@/utils/faceEmbedding";
 import { cropPhotoToOverlayFrame, type FrameRect } from "@/utils/cameraFrameCrop";
 
 type CaptureMode = "id-front" | "id-back" | "face" | null;
-type RegisterStep = 1 | 2;
 
 const validatePhone = (p: string) => /^[0-9]{10}$/.test(p);
 const validateIdCard = (id: string) => /^[0-9]{12}$/.test(id);
@@ -78,7 +75,6 @@ function IdPhotoSlot({
 
 export default function RegisterScreen() {
   const router = useRouter();
-  const [step, setStep] = useState<RegisterStep>(1);
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
@@ -98,9 +94,6 @@ export default function RegisterScreen() {
   const idFrameLayoutRef = useRef<FrameRect | null>(null);
   const faceFrameLayoutRef = useRef<FrameRect | null>(null);
   const [permission, requestPermission] = useCameraPermissions();
-  const [faceHoldProgress, setFaceHoldProgress] = useState(0);
-  const [isFaceAutoCaptureActive, setIsFaceAutoCaptureActive] = useState(false);
-  const progressAnim = useRef(new Animated.Value(0)).current;
 
   const measureFrame = useCallback((ref: React.RefObject<View | null>, target: React.MutableRefObject<FrameRect | null>) => {
     ref.current?.measureInWindow((x, y, width, height) => {
@@ -156,13 +149,10 @@ export default function RegisterScreen() {
       else if (captureMode === "id-back") setIdCardBack(compressed.uri);
       else if (captureMode === "face") setFacePhoto(compressed.uri);
       setCaptureMode(null);
-      setIsFaceAutoCaptureActive(false);
-      setFaceHoldProgress(0);
-      progressAnim.setValue(0);
     } catch {
       Alert.alert("Lỗi", "Không thể chụp ảnh.");
     }
-  }, [captureMode, progressAnim, measureFrameAsync]);
+  }, [captureMode, measureFrameAsync]);
 
   const openCamera = async (mode: CaptureMode) => {
     if (!permission?.granted) {
@@ -173,41 +163,9 @@ export default function RegisterScreen() {
       }
     }
     setCaptureMode(mode);
-    if (mode === "face") {
-      setIsFaceAutoCaptureActive(true);
-      setFaceHoldProgress(0);
-      progressAnim.setValue(0);
-    }
   };
 
-  useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | null = null;
-    if (isFaceAutoCaptureActive && captureMode === "face") {
-      interval = setInterval(() => {
-        setFaceHoldProgress((prev) => {
-          const next = prev + FACE_CAPTURE_TICK_MS;
-          if (next >= FACE_HOLD_MS) {
-            takePicture();
-            return 0;
-          }
-          return next;
-        });
-      }, FACE_CAPTURE_TICK_MS);
-      Animated.timing(progressAnim, {
-        toValue: 1,
-        duration: FACE_HOLD_MS,
-        useNativeDriver: false,
-      }).start();
-    } else {
-      setFaceHoldProgress(0);
-      progressAnim.setValue(0);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [isFaceAutoCaptureActive, captureMode, takePicture, progressAnim]);
-
-  const handleGoToStep2 = () => {
+  const handleRegister = async () => {
     if (!fullName.trim()) {
       Alert.alert("Lỗi", "Vui lòng nhập họ và tên.");
       return;
@@ -224,10 +182,6 @@ export default function RegisterScreen() {
       Alert.alert("Lỗi", "Email không hợp lệ (hoặc để trống).");
       return;
     }
-    setStep(2);
-  };
-
-  const handleRegister = async () => {
     if (!validatePassword(password)) {
       Alert.alert("Lỗi", "Mật khẩu phải có ít nhất 6 ký tự.");
       return;
@@ -252,10 +206,6 @@ export default function RegisterScreen() {
       if (email.trim()) formData.append("email", email.trim().toLowerCase());
       formData.append("password", password);
       formData.append("idCard", idCard.trim());
-
-      // Lấy giờ hiện tại theo múi giờ Việt Nam (Asia/Ho_Chi_Minh)
-      const nowVN = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).replace(" ", "T") + ":00";
-      formData.append("registeredAt", nowVN);
 
       const mkFile = (uri: string, name: string) =>
         ({ uri, name, type: "image/jpeg" }) as unknown as Blob;
@@ -325,24 +275,6 @@ export default function RegisterScreen() {
                 <View style={styles.faceCornerBL} />
                 <View style={styles.faceCornerBR} />
               </View>
-              {isFaceAutoCaptureActive && (
-                <View style={styles.progressContainer}>
-                  <Animated.View
-                    style={[
-                      styles.progressBar,
-                      {
-                        width: progressAnim.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: ["0%", "100%"],
-                        }),
-                      },
-                    ]}
-                  />
-                  <Text style={styles.progressText}>
-                    Giữ yên {Math.ceil((FACE_HOLD_MS - faceHoldProgress) / 1000)}s
-                  </Text>
-                </View>
-              )}
             </View>
           ) : (
             <View
@@ -367,8 +299,6 @@ export default function RegisterScreen() {
     );
   }
 
-  const stepLabels = ["Thông tin", "Mật khẩu & ảnh"];
-
   return (
     <KeyboardAvoidingView 
       behavior={Platform.OS === "ios" ? "padding" : "height"} 
@@ -379,9 +309,9 @@ export default function RegisterScreen() {
         keyboardShouldPersistTaps="handled"
         bounces={false}
       >
-        <TouchableOpacity style={styles.backLink} onPress={() => (step > 1 ? setStep((step - 1) as RegisterStep) : router.back())}>
+        <TouchableOpacity style={styles.backLink} onPress={() => router.back()}>
           <ChevronLeft size={20} color={Colors.secondary} />
-          <Text style={styles.backLinkText}>{step > 1 ? "Quay lại bước trước" : "Quay lại đăng nhập"}</Text>
+          <Text style={styles.backLinkText}>Quay lại đăng nhập</Text>
         </TouchableOpacity>
 
         <View style={styles.logoContainer}>
@@ -389,156 +319,132 @@ export default function RegisterScreen() {
             <Shield size={40} color={Colors.secondary} />
           </View>
           <Text style={styles.title}>Đăng ký tài khoản</Text>
-          <Text style={styles.subtitle}>Bước {step}/2 — {stepLabels[step - 1]}</Text>
         </View>
 
-        <View style={styles.stepRow}>
-          {[1, 2].map((n) => (
-            <View key={`step-${n}`} style={[styles.stepDot, step >= n && styles.stepDotActive]} />
-          ))}
-        </View>
-
-        {step === 1 && (
-          <View style={styles.form}>
-            <Text style={styles.label}>Họ và tên</Text>
-            <View style={styles.inputRow}>
-              <User size={18} color={Colors.textMuted} style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder="Nhập họ và tên"
-                placeholderTextColor={Colors.textMuted}
-                value={fullName}
-                onChangeText={setFullName}
-              />
-            </View>
-
-            <Text style={styles.label}>Số CCCD (12 số)</Text>
-            <View style={styles.inputRow}>
-              <CreditCard size={18} color={Colors.textMuted} style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder="Nhập số CCCD"
-                placeholderTextColor={Colors.textMuted}
-                keyboardType="number-pad"
-                maxLength={12}
-                value={idCard}
-                onChangeText={setIdCard}
-              />
-            </View>
-
-            <Text style={styles.label}>Số điện thoại (10 số)</Text>
-            <View style={styles.inputRow}>
-              <Phone size={18} color={Colors.textMuted} style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder="Nhập số điện thoại"
-                placeholderTextColor={Colors.textMuted}
-                keyboardType="phone-pad"
-                maxLength={10}
-                value={phone}
-                onChangeText={setPhone}
-              />
-            </View>
-
-            <Text style={styles.label}>Email (tùy chọn)</Text>
-            <View style={styles.inputRow}>
-              <Mail size={18} color={Colors.textMuted} style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder="example@gmail.com"
-                placeholderTextColor={Colors.textMuted}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoCorrect={false}
-                value={email}
-                onChangeText={setEmail}
-              />
-            </View>
-
-            <TouchableOpacity style={styles.button} onPress={handleGoToStep2}>
-              <Text style={styles.buttonText}>Tiếp tục</Text>
-            </TouchableOpacity>
+        <View style={styles.form}>
+          <Text style={styles.label}>Họ và tên</Text>
+          <View style={styles.inputRow}>
+            <User size={18} color={Colors.textMuted} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="Nhập họ và tên"
+              placeholderTextColor={Colors.textMuted}
+              value={fullName}
+              onChangeText={setFullName}
+            />
           </View>
-        )}
 
-        {step === 2 && (
-          <View style={styles.form}>
-            <View style={styles.verifiedBanner}>
-              <Text style={styles.verifiedText}>
-                ✓ {fullName} · {phone}
-                {email.trim() ? ` · ${email.trim()}` : ""}
-              </Text>
-            </View>
+          <Text style={styles.label}>Số CCCD (12 số)</Text>
+          <View style={styles.inputRow}>
+            <CreditCard size={18} color={Colors.textMuted} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="Nhập số CCCD"
+              placeholderTextColor={Colors.textMuted}
+              keyboardType="number-pad"
+              maxLength={12}
+              value={idCard}
+              onChangeText={setIdCard}
+            />
+          </View>
 
-            <Text style={styles.label}>Mật khẩu (ít nhất 6 ký tự)</Text>
-            <View style={styles.inputRow}>
-              <Lock size={18} color={Colors.textMuted} style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder="Nhập mật khẩu"
-                placeholderTextColor={Colors.textMuted}
-                secureTextEntry={!showPassword}
-                value={password}
-                onChangeText={setPassword}
-              />
-            </View>
+          <Text style={styles.label}>Số điện thoại (10 số)</Text>
+          <View style={styles.inputRow}>
+            <Phone size={18} color={Colors.textMuted} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="Nhập số điện thoại"
+              placeholderTextColor={Colors.textMuted}
+              keyboardType="phone-pad"
+              maxLength={10}
+              value={phone}
+              onChangeText={setPhone}
+            />
+          </View>
 
-            <Text style={styles.label}>Xác nhận mật khẩu</Text>
-            <View style={styles.inputRow}>
-              <Lock size={18} color={Colors.textMuted} style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder="Nhập lại mật khẩu"
-                placeholderTextColor={Colors.textMuted}
-                secureTextEntry={!showPassword}
-                value={confirmPassword}
-                onChangeText={setConfirmPassword}
-              />
-            </View>
+          <Text style={styles.label}>Email (tùy chọn)</Text>
+          <View style={styles.inputRow}>
+            <Mail size={18} color={Colors.textMuted} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="example@gmail.com"
+              placeholderTextColor={Colors.textMuted}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              value={email}
+              onChangeText={setEmail}
+            />
+          </View>
 
-            <Text style={styles.label}>Ảnh CCCD</Text>
-            <View style={styles.idCardRow}>
-              <IdPhotoSlot
-                label="Mặt trước"
-                uri={idCardFront}
-                onCapture={() => openCamera("id-front")}
-                onPreview={() => idCardFront && setPreviewUri(idCardFront)}
-              />
-              <IdPhotoSlot
-                label="Mặt sau"
-                uri={idCardBack}
-                onCapture={() => openCamera("id-back")}
-                onPreview={() => idCardBack && setPreviewUri(idCardBack)}
-              />
-            </View>
+          <Text style={styles.label}>Mật khẩu (ít nhất 6 ký tự)</Text>
+          <View style={styles.inputRow}>
+            <Lock size={18} color={Colors.textMuted} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="Nhập mật khẩu"
+              placeholderTextColor={Colors.textMuted}
+              secureTextEntry={!showPassword}
+              value={password}
+              onChangeText={setPassword}
+            />
+          </View>
 
-            <Text style={styles.label}>Ảnh khuôn mặt</Text>
-            {facePhoto ? (
-              <View style={styles.facePreviewWrap}>
-                <Image source={{ uri: facePhoto }} style={styles.facePreviewImg} resizeMode="cover" />
-                <View style={styles.idPreviewActions}>
-                  <TouchableOpacity style={styles.idPreviewBtn} onPress={() => setPreviewUri(facePhoto)}>
-                    <Text style={styles.idPreviewBtnText}>Xem ảnh</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={[styles.idPreviewBtn, styles.idRetakeBtn]} onPress={() => openCamera("face")}>
-                    <Text style={styles.idRetakeBtnText}>Chụp lại</Text>
-                  </TouchableOpacity>
-                </View>
+          <Text style={styles.label}>Xác nhận mật khẩu</Text>
+          <View style={styles.inputRow}>
+            <Lock size={18} color={Colors.textMuted} style={styles.inputIcon} />
+            <TextInput
+              style={styles.input}
+              placeholder="Nhập lại mật khẩu"
+              placeholderTextColor={Colors.textMuted}
+              secureTextEntry={!showPassword}
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+            />
+          </View>
+
+          <Text style={styles.label}>Ảnh CCCD</Text>
+          <View style={styles.idCardRow}>
+            <IdPhotoSlot
+              label="Mặt trước"
+              uri={idCardFront}
+              onCapture={() => openCamera("id-front")}
+              onPreview={() => idCardFront && setPreviewUri(idCardFront)}
+            />
+            <IdPhotoSlot
+              label="Mặt sau"
+              uri={idCardBack}
+              onCapture={() => openCamera("id-back")}
+              onPreview={() => idCardBack && setPreviewUri(idCardBack)}
+            />
+          </View>
+
+          <Text style={styles.label}>Ảnh khuôn mặt</Text>
+          {facePhoto ? (
+            <View style={styles.facePreviewWrap}>
+              <Image source={{ uri: facePhoto }} style={styles.facePreviewImg} resizeMode="cover" />
+              <View style={styles.idPreviewActions}>
+                <TouchableOpacity style={styles.idPreviewBtn} onPress={() => setPreviewUri(facePhoto)}>
+                  <Text style={styles.idPreviewBtnText}>Xem ảnh</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.idPreviewBtn, styles.idRetakeBtn]} onPress={() => openCamera("face")}>
+                  <Text style={styles.idRetakeBtnText}>Chụp lại</Text>
+                </TouchableOpacity>
               </View>
-            ) : (
-              <TouchableOpacity style={styles.faceEmptyBtn} onPress={() => openCamera("face")}>
-                <User size={40} color={Colors.secondary} />
-                <Text style={styles.faceEmptyText}>Chụp ảnh khuôn mặt</Text>
-              </TouchableOpacity>
-            )}
-
-            <TouchableOpacity style={styles.button} onPress={handleRegister} disabled={isLoading}>
-              {isLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Gửi đăng ký</Text>}
+            </View>
+          ) : (
+            <TouchableOpacity style={styles.faceEmptyBtn} onPress={() => openCamera("face")}>
+              <User size={40} color={Colors.secondary} />
+              <Text style={styles.faceEmptyText}>Chụp ảnh khuôn mặt</Text>
             </TouchableOpacity>
+          )}
 
-            <Text style={styles.note}>Admin sẽ duyệt tài khoản sau khi kiểm tra hồ sơ và ảnh.</Text>
-          </View>
-        )}
+          <TouchableOpacity style={styles.button} onPress={handleRegister} disabled={isLoading}>
+            {isLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Gửi đăng ký</Text>}
+          </TouchableOpacity>
+
+          <Text style={styles.note}>Admin sẽ duyệt tài khoản sau khi kiểm tra hồ sơ và ảnh.</Text>
+        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -548,7 +454,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.primary },
   scroll: { flexGrow: 1, padding: 24, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 40 },
   backLink: { flexDirection: "row", alignItems: "center", marginBottom: 16, gap: 4 },
-  backLinkText: { color: Colors.secondary, fontSize: 14, fontWeight: "600" as const },
+  backLinkText: { color: Colors.secondary, fontSize: 14, fontWeight: "600" },
   logoContainer: { alignItems: "center", marginBottom: 16 },
   iconCircle: {
     width: 72,
@@ -561,13 +467,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  title: { fontSize: 22, fontWeight: "800" as const, color: Colors.text },
-  subtitle: { fontSize: 14, color: Colors.textMuted, marginTop: 4 },
-  stepRow: { flexDirection: "row", justifyContent: "center", gap: 8, marginBottom: 20 },
-  stepDot: { width: 32, height: 6, borderRadius: 3, backgroundColor: Colors.border },
-  stepDotActive: { backgroundColor: Colors.secondary },
+  title: { fontSize: 22, fontWeight: "800", color: Colors.text },
   form: { gap: 8 },
-  label: { fontSize: 13, fontWeight: "600" as const, color: Colors.text, marginTop: 6 },
+  label: { fontSize: 13, fontWeight: "600", color: Colors.text, marginTop: 6 },
   inputRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -579,23 +481,9 @@ const styles = StyleSheet.create({
   },
   inputIcon: { marginRight: 8 },
   input: { flex: 1, paddingVertical: 14, color: Colors.text, fontSize: 15 },
-  infoText: { fontSize: 13, color: Colors.textMuted, lineHeight: 20, marginBottom: 8 },
-  infoBold: { color: Colors.text, fontWeight: "700" as const },
-  linkBtn: { alignSelf: "center", paddingVertical: 8 },
-  linkBtnDisabled: { opacity: 0.5 },
-  linkText: { color: Colors.secondary, fontSize: 13, fontWeight: "600" as const },
-  verifiedBanner: {
-    backgroundColor: "rgba(42,157,143,0.15)",
-    borderRadius: 10,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: Colors.secondary,
-    marginBottom: 8,
-  },
-  verifiedText: { color: Colors.secondary, fontSize: 13, fontWeight: "600" as const },
   idCardRow: { flexDirection: "row", gap: 10, marginTop: 4 },
   idSlot: { flex: 1 },
-  idSlotLabel: { fontSize: 12, color: Colors.textMuted, marginBottom: 6, fontWeight: "600" as const },
+  idSlotLabel: { fontSize: 12, color: Colors.textMuted, marginBottom: 6, fontWeight: "600" },
   idEmptyBtn: {
     height: 130,
     borderRadius: 12,
@@ -607,7 +495,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 6,
   },
-  idEmptyText: { color: Colors.textMuted, fontSize: 12, fontWeight: "600" as const },
+  idEmptyText: { color: Colors.textMuted, fontSize: 12, fontWeight: "600" },
   idPreviewWrap: {
     borderRadius: 12,
     overflow: "hidden",
@@ -624,9 +512,9 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surface,
     alignItems: "center",
   },
-  idPreviewBtnText: { fontSize: 12, fontWeight: "600" as const, color: Colors.text },
+  idPreviewBtnText: { fontSize: 12, fontWeight: "600", color: Colors.text },
   idRetakeBtn: { backgroundColor: "rgba(42,157,143,0.12)" },
-  idRetakeBtnText: { fontSize: 12, fontWeight: "600" as const, color: Colors.secondary },
+  idRetakeBtnText: { fontSize: 12, fontWeight: "600", color: Colors.secondary },
   facePreviewWrap: {
     borderRadius: 12,
     overflow: "hidden",
@@ -647,7 +535,7 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 4,
   },
-  faceEmptyText: { color: Colors.textMuted, fontSize: 14, fontWeight: "600" as const },
+  faceEmptyText: { color: Colors.textMuted, fontSize: 14, fontWeight: "600" },
   button: {
     backgroundColor: Colors.secondary,
     borderRadius: 12,
@@ -655,7 +543,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginTop: 16,
   },
-  buttonText: { color: "#fff", fontSize: 16, fontWeight: "700" as const },
+  buttonText: { color: "#fff", fontSize: 16, fontWeight: "700" },
   note: { color: Colors.textMuted, fontSize: 12, textAlign: "center", marginTop: 12, lineHeight: 18 },
   previewFull: { flex: 1, backgroundColor: "#000" },
   previewClose: {
@@ -685,7 +573,7 @@ const styles = StyleSheet.create({
   },
   backBtn: { position: "absolute", top: Platform.OS === "ios" ? 60 : 40, left: 16, flexDirection: "row", alignItems: "center", gap: 4 },
   backText: { color: "#fff", fontSize: 14 },
-  captureTitle: { color: "#fff", fontSize: 18, fontWeight: "700" as const, marginTop: 60 },
+  captureTitle: { color: "#fff", fontSize: 18, fontWeight: "700", marginTop: 60 },
   idFrame: { width: 280, height: 180, position: "relative", marginTop: 40 },
   faceFrameContainer: { width: 240, height: 340, position: "relative", marginTop: 40, alignItems: "center" },
   faceFrame: { width: 240, height: 300, position: "relative" },
@@ -697,10 +585,7 @@ const styles = StyleSheet.create({
   faceCornerTR: { position: "absolute", top: 0, right: 0, width: 40, height: 40, borderTopWidth: 4, borderRightWidth: 4, borderColor: "#00C897" },
   faceCornerBL: { position: "absolute", bottom: 0, left: 0, width: 40, height: 40, borderBottomWidth: 4, borderLeftWidth: 4, borderColor: "#00C897" },
   faceCornerBR: { position: "absolute", bottom: 0, right: 0, width: 40, height: 40, borderBottomWidth: 4, borderRightWidth: 4, borderColor: "#00C897" },
-  faceHint: { color: "#fff", fontSize: 14, marginTop: 20, fontWeight: "600" as const },
-  progressContainer: { width: 240, marginTop: 10, alignItems: "center" },
-  progressBar: { height: 8, backgroundColor: "#00C897", borderRadius: 4, alignSelf: "stretch" },
-  progressText: { color: "#fff", fontSize: 12, marginTop: 8, fontWeight: "600" as const },
+  faceHint: { color: "#fff", fontSize: 14, marginTop: 20, fontWeight: "600" },
   captureButton: {
     width: 72,
     height: 72,

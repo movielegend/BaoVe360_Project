@@ -644,7 +644,7 @@ app.post('/api/checkin', authMiddleware, async (req, res) => {
         .input('lat', sql.Decimal(10,7), lat)
         .input('lng', sql.Decimal(10,7), lng)
         .input('accuracy', sql.Decimal(8,2), null)
-        .query(`INSERT INTO LocationTracking (userId, latitude, longitude, accuracy, isOnline) VALUES (@userId, @lat, @lng, @accuracy, 1)`);
+        .query(`INSERT INTO LocationTracking (userId, latitude, longitude, accuracy, isOnline, recordedAt) VALUES (@userId, @lat, @lng, @accuracy, 1, SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'))`);
       broadcastEvent('location:online', { userId: req.user.id, lat, lng });
     }
 
@@ -1330,9 +1330,7 @@ app.post('/api/notifications/:id/read', authMiddleware, async (req, res) => {
 app.get('/api/location/employees', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
   try {
     const pool = await getPool();
-    const onlineWindowSeconds = 90;
     const result = await pool.request()
-      .input('onlineSec', sql.Int, onlineWindowSeconds)
       .query(`
         SELECT
           u.id AS userId,
@@ -1346,9 +1344,7 @@ app.get('/api/location/employees', authMiddleware, adminOrLeaderMiddleware, asyn
           l.recordedAt,
           CASE 
             WHEN l.recordedAt IS NULL THEN CAST(0 AS BIT)
-            WHEN l.isOnline = 0 THEN CAST(0 AS BIT)
-            WHEN DATEDIFF(SECOND, l.recordedAt, SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00')) <= @onlineSec THEN CAST(1 AS BIT)
-            ELSE CAST(0 AS BIT)
+            ELSE l.isOnline
           END AS isOnline,
           t.name AS targetName
         FROM Users u
@@ -1379,7 +1375,7 @@ app.post('/api/location/update', authMiddleware, async (req, res) => {
       .input('lat', sql.Decimal(10,7), lat)
       .input('lng', sql.Decimal(10,7), lng)
       .input('accuracy', sql.Decimal(8,2), accuracy)
-      .query(`INSERT INTO LocationTracking (userId, latitude, longitude, accuracy, isOnline) VALUES (@userId, @lat, @lng, @accuracy, 1)`);
+      .query(`INSERT INTO LocationTracking (userId, latitude, longitude, accuracy, isOnline, recordedAt) VALUES (@userId, @lat, @lng, @accuracy, 1, SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'))`);
     res.json({ message: 'OK' });
   } catch (e) {
     console.error(e);

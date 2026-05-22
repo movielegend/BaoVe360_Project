@@ -1,5 +1,6 @@
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
+import { useSocket } from "@/providers/SocketProvider";
 import { useRouter } from "expo-router";
 import { Calendar } from "lucide-react-native";
 import React, { useState, useEffect, useCallback, useRef } from "react";
@@ -40,8 +41,8 @@ interface TargetFromAPI {
   ratePerHour: number;
 }
 
-// Refresh mỗi 60 giây — đủ realtime, không spam server
-const REFRESH_INTERVAL_MS = 60_000;
+// Refresh mỗi 1 giây — nhanh nhất có thể
+const REFRESH_INTERVAL_MS = 1_000;
 
 export default function AdminHomeScreen() {
   const { user, isAdmin, isLeader } = useAuth();
@@ -105,6 +106,31 @@ export default function AdminHomeScreen() {
       if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
     };
   }, [fetchData]);
+
+  const { socket } = useSocket();
+  useEffect(() => {
+    if (!socket) return;
+
+    const handleLocationOnline = () => {
+      fetchData(true);
+    };
+    const handleLocationOffline = () => {
+      fetchData(true);
+    };
+    const handleCheckinNew = () => {
+      fetchData(true);
+    };
+
+    socket.on('location:online', handleLocationOnline);
+    socket.on('location:offline', handleLocationOffline);
+    socket.on('checkin:new', handleCheckinNew);
+
+    return () => {
+      socket.off('location:online', handleLocationOnline);
+      socket.off('location:offline', handleLocationOffline);
+      socket.off('checkin:new', handleCheckinNew);
+    };
+  }, [socket, fetchData]);
 
   const onRefresh = useCallback(() => {
     setIsRefreshing(true);

@@ -122,7 +122,7 @@ export default function AdminPayrollScreen() {
 
   const handleUpdateStatus = async (id: string, status: "paid" | "unpaid") => {
     try {
-      const response = await fetch(`${API.BASE_URL}/admin/payroll/${id}/status`, {
+      const response = await fetch(API.ADMIN.UPDATE_PAYROLL_STATUS(id), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -143,7 +143,7 @@ export default function AdminPayrollScreen() {
 
   const handleExportIndividual = async (payrollId: string) => {
     try {
-      const url = `${API.BASE_URL}/admin/payroll/${payrollId}/export`;
+      const url = API.ADMIN.EXPORT_PAYROLL_INDIVIDUAL(payrollId);
       
       if (Platform.OS === "web") {
         const link = document.createElement('a');
