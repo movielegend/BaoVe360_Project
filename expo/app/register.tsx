@@ -27,21 +27,18 @@ import {
   Mail,
   Lock,
   Shield,
-  MessageSquare,
 } from "lucide-react-native";
 import { API } from "@/constants/api";
 import { FACE_HOLD_MS, FACE_CAPTURE_TICK_MS } from "@/utils/faceEmbedding";
 import { cropPhotoToOverlayFrame, type FrameRect } from "@/utils/cameraFrameCrop";
 
 type CaptureMode = "id-front" | "id-back" | "face" | null;
-type RegisterStep = 1 | 2 | 3;
+type RegisterStep = 1 | 2;
 
 const validatePhone = (p: string) => /^[0-9]{10}$/.test(p);
 const validateIdCard = (id: string) => /^[0-9]{12}$/.test(id);
-const validateEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.trim());
 const validatePassword = (p: string) => p.length >= 6;
-
-const OTP_RESEND_SEC = 60;
+const validateEmail = (e: string) => !e.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.trim());
 
 function IdPhotoSlot({
   label,
@@ -85,10 +82,7 @@ export default function RegisterScreen() {
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
-  const [maskedEmail, setMaskedEmail] = useState("");
   const [idCard, setIdCard] = useState("");
-  const [otp, setOtp] = useState("");
-  const [verificationToken, setVerificationToken] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [idCardFront, setIdCardFront] = useState<string | null>(null);
@@ -98,7 +92,6 @@ export default function RegisterScreen() {
   const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [resendSec, setResendSec] = useState(0);
   const cameraRef = useRef<CameraView>(null);
   const idFrameRef = useRef<View>(null);
   const faceFrameRef = useRef<View>(null);
@@ -108,12 +101,6 @@ export default function RegisterScreen() {
   const [faceHoldProgress, setFaceHoldProgress] = useState(0);
   const [isFaceAutoCaptureActive, setIsFaceAutoCaptureActive] = useState(false);
   const progressAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    if (resendSec <= 0) return;
-    const t = setInterval(() => setResendSec((s) => Math.max(0, s - 1)), 1000);
-    return () => clearInterval(t);
-  }, [resendSec]);
 
   const measureFrame = useCallback((ref: React.RefObject<View | null>, target: React.MutableRefObject<FrameRect | null>) => {
     ref.current?.measureInWindow((x, y, width, height) => {
@@ -220,7 +207,7 @@ export default function RegisterScreen() {
     };
   }, [isFaceAutoCaptureActive, captureMode, takePicture, progressAnim]);
 
-  const handleSendOtp = async () => {
+  const handleGoToStep2 = () => {
     if (!fullName.trim()) {
       Alert.alert("Lỗi", "Vui lòng nhập họ và tên.");
       return;
@@ -234,69 +221,13 @@ export default function RegisterScreen() {
       return;
     }
     if (!validateEmail(email)) {
-      Alert.alert("Lỗi", "Vui lòng nhập email hợp lệ.");
+      Alert.alert("Lỗi", "Email không hợp lệ (hoặc để trống).");
       return;
     }
-    setIsLoading(true);
-    try {
-      const res = await fetch(API.AUTH.OTP_SEND, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: email.trim().toLowerCase(),
-          phone: phone.trim(),
-          purpose: "register",
-          fullName: fullName.trim(),
-          idCard: idCard.trim(),
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.status === 429) {
-        setResendSec(data.retryAfterSec ?? OTP_RESEND_SEC);
-        throw new Error(data.error || "Vui lòng đợi trước khi gửi lại");
-      }
-      if (!res.ok) throw new Error(data.error || "Không gửi được OTP");
-      setResendSec(data.canResendAfterSec ?? OTP_RESEND_SEC);
-      setMaskedEmail(data.maskedEmail || email);
-      setStep(2);
-      setOtp("");
-      Alert.alert("Đã gửi OTP", data.message || "Kiểm tra hộp thư email (cả thư rác).");
-    } catch (e: any) {
-      Alert.alert("Lỗi", e?.message || "Không gửi được mã OTP");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleVerifyOtp = async () => {
-    if (!otp.trim() || otp.trim().length < 6) {
-      Alert.alert("Lỗi", "Vui lòng nhập mã OTP 6 số.");
-      return;
-    }
-    setIsLoading(true);
-    try {
-      const res = await fetch(API.AUTH.OTP_VERIFY_REGISTER, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim().toLowerCase(), code: otp.trim() }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Mã OTP không đúng");
-      setVerificationToken(data.verificationToken);
-      setStep(3);
-      Alert.alert("Xác minh thành công", "Tiếp tục tạo mật khẩu và chụp ảnh đăng ký.");
-    } catch (e: any) {
-      Alert.alert("Mã OTP sai", e?.message || "Vui lòng nhập lại mã OTP.");
-    } finally {
-      setIsLoading(false);
-    }
+    setStep(2);
   };
 
   const handleRegister = async () => {
-    if (!verificationToken) {
-      Alert.alert("Lỗi", "Chưa xác minh OTP.");
-      return;
-    }
     if (!validatePassword(password)) {
       Alert.alert("Lỗi", "Mật khẩu phải có ít nhất 6 ký tự.");
       return;
@@ -318,10 +249,9 @@ export default function RegisterScreen() {
       const formData = new FormData();
       formData.append("fullName", fullName.trim());
       formData.append("phone", phone.trim());
-      formData.append("email", email.trim().toLowerCase());
+      if (email.trim()) formData.append("email", email.trim().toLowerCase());
       formData.append("password", password);
       formData.append("idCard", idCard.trim());
-      formData.append("verificationToken", verificationToken);
 
       // Lấy giờ hiện tại theo múi giờ Việt Nam (Asia/Ho_Chi_Minh)
       const nowVN = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).replace(" ", "T") + ":00";
@@ -437,11 +367,18 @@ export default function RegisterScreen() {
     );
   }
 
-  const stepLabels = ["Thông tin", "Xác minh OTP", "Mật khẩu & ảnh"];
+  const stepLabels = ["Thông tin", "Mật khẩu & ảnh"];
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+    <KeyboardAvoidingView 
+      behavior={Platform.OS === "ios" ? "padding" : "height"} 
+      style={styles.container}
+    >
+      <ScrollView 
+        contentContainerStyle={styles.scroll} 
+        keyboardShouldPersistTaps="handled"
+        bounces={false}
+      >
         <TouchableOpacity style={styles.backLink} onPress={() => (step > 1 ? setStep((step - 1) as RegisterStep) : router.back())}>
           <ChevronLeft size={20} color={Colors.secondary} />
           <Text style={styles.backLinkText}>{step > 1 ? "Quay lại bước trước" : "Quay lại đăng nhập"}</Text>
@@ -452,11 +389,11 @@ export default function RegisterScreen() {
             <Shield size={40} color={Colors.secondary} />
           </View>
           <Text style={styles.title}>Đăng ký tài khoản</Text>
-          <Text style={styles.subtitle}>Bước {step}/3 — {stepLabels[step - 1]}</Text>
+          <Text style={styles.subtitle}>Bước {step}/2 — {stepLabels[step - 1]}</Text>
         </View>
 
         <View style={styles.stepRow}>
-          {[1, 2, 3].map((n) => (
+          {[1, 2].map((n) => (
             <View key={`step-${n}`} style={[styles.stepDot, step >= n && styles.stepDotActive]} />
           ))}
         </View>
@@ -503,7 +440,7 @@ export default function RegisterScreen() {
               />
             </View>
 
-            <Text style={styles.label}>Email (nhận mã OTP)</Text>
+            <Text style={styles.label}>Email (tùy chọn)</Text>
             <View style={styles.inputRow}>
               <Mail size={18} color={Colors.textMuted} style={styles.inputIcon} />
               <TextInput
@@ -518,52 +455,19 @@ export default function RegisterScreen() {
               />
             </View>
 
-            <TouchableOpacity style={styles.button} onPress={handleSendOtp} disabled={isLoading}>
-              {isLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Nhận mã OTP qua email</Text>}
+            <TouchableOpacity style={styles.button} onPress={handleGoToStep2}>
+              <Text style={styles.buttonText}>Tiếp tục</Text>
             </TouchableOpacity>
           </View>
         )}
 
         {step === 2 && (
           <View style={styles.form}>
-            <Text style={styles.infoText}>
-              Mã OTP đã gửi tới <Text style={styles.infoBold}>{maskedEmail || email}</Text>. Nhập mã 6 số từ email (kiểm tra cả thư rác).
-            </Text>
-
-            <Text style={styles.label}>Mã OTP</Text>
-            <View style={styles.inputRow}>
-              <MessageSquare size={18} color={Colors.textMuted} style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder="Nhập 6 số OTP"
-                placeholderTextColor={Colors.textMuted}
-                keyboardType="number-pad"
-                maxLength={6}
-                value={otp}
-                onChangeText={setOtp}
-              />
-            </View>
-
-            <TouchableOpacity
-              style={[styles.linkBtn, resendSec > 0 && styles.linkBtnDisabled]}
-              onPress={handleSendOtp}
-              disabled={resendSec > 0 || isLoading}
-            >
-              <Text style={styles.linkText}>
-                {resendSec > 0 ? `Gửi lại mã sau ${resendSec}s` : "Gửi lại mã OTP"}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.button} onPress={handleVerifyOtp} disabled={isLoading}>
-              {isLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Xác nhận OTP</Text>}
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {step === 3 && (
-          <View style={styles.form}>
             <View style={styles.verifiedBanner}>
-              <Text style={styles.verifiedText}>✓ Đã xác minh: {fullName} · {email}</Text>
+              <Text style={styles.verifiedText}>
+                ✓ {fullName} · {phone}
+                {email.trim() ? ` · ${email.trim()}` : ""}
+              </Text>
             </View>
 
             <Text style={styles.label}>Mật khẩu (ít nhất 6 ký tự)</Text>

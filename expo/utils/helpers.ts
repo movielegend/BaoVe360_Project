@@ -94,7 +94,7 @@ export const getValidImageUri = (photoUri: string | null): string | null => {
   try {
     const cleanUri = photoUri.trim();
 
-    if (cleanUri.startsWith("file://")) return null;
+    if (cleanUri.startsWith("file://")) return cleanUri;
     
     if (cleanUri.startsWith("http://") || cleanUri.startsWith("https://")) {
       return cleanUri;

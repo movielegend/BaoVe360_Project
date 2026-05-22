@@ -54,10 +54,14 @@ export default function LoginScreen() {
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
       style={styles.container}
     >
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <ScrollView 
+        contentContainerStyle={styles.scroll} 
+        keyboardShouldPersistTaps="handled"
+        bounces={false}
+      >
         <View style={styles.logoContainer}>
           <View style={styles.iconCircle}>
             <Shield size={48} color={Colors.secondary} />
@@ -113,7 +117,7 @@ export default function LoginScreen() {
           </TouchableOpacity>
 
           <TouchableOpacity style={styles.forgot} onPress={() => router.push("/forgot-password")}>
-            <Text style={styles.forgotText}>Quên mật khẩu? (OTP qua email)</Text>
+            <Text style={styles.forgotText}>Quên mật khẩu?</Text>
           </TouchableOpacity>
 
           <TouchableOpacity

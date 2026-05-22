@@ -11,6 +11,7 @@ import {
   Modal,
   Alert,
   ActivityIndicator,
+  Linking,
 } from "react-native";
 import {
   ChevronLeft,
@@ -21,9 +22,11 @@ import {
   Download,
   FileText,
   CheckCircle,
+  XCircle,
 } from "lucide-react-native";
 import { API } from "@/constants/api";
 import { useAuth } from "@/providers/AuthProvider";
+import * as WebBrowser from "expo-web-browser";
 
 interface EmployeePayroll {
   id: string;
@@ -32,48 +35,17 @@ interface EmployeePayroll {
   totalHours: number;
   normalHours: number;
   otHours: number;
+  nightHours: number;
   lateMinutes: number;
+  earlyMinutes: number;
   baseSalary: number;
   otSalary: number;
+  nightSalary: number;
   bonus: number;
   deduction: number;
   totalSalary: number;
-  status: "pending" | "calculated" | "paid";
+  status: "pending" | "calculated" | "paid" | "unpaid";
 }
-
-// MOCK DATA - sau này nối API
-const MOCK_PAYROLL: EmployeePayroll[] = [
-  {
-    id: "1",
-    name: "Nguyễn Văn An",
-    userCode: "NV001",
-    totalHours: 192,
-    normalHours: 160,
-    otHours: 24,
-    lateMinutes: 15,
-    baseSalary: 4000000,
-    otSalary: 1200000,
-    bonus: 500000,
-    deduction: 100000,
-    totalSalary: 5600000,
-    status: "calculated",
-  },
-  {
-    id: "2",
-    name: "Trần Thị Bình",
-    userCode: "NV002",
-    totalHours: 176,
-    normalHours: 176,
-    otHours: 0,
-    lateMinutes: 0,
-    baseSalary: 4400000,
-    otSalary: 0,
-    bonus: 300000,
-    deduction: 0,
-    totalSalary: 4700000,
-    status: "pending",
-  },
-];
 
 export default function AdminPayrollScreen() {
   const router = useRouter();
@@ -100,13 +72,16 @@ export default function AdminPayrollScreen() {
           totalHours: parseFloat(p.totalHours) || 0,
           normalHours: parseFloat(p.normalHours) || 0,
           otHours: parseFloat(p.otHours) || 0,
+          nightHours: parseFloat(p.nightHours) || 0,
           lateMinutes: parseInt(p.lateMinutes) || 0,
+          earlyMinutes: parseInt(p.earlyMinutes) || 0,
           baseSalary: parseFloat(p.baseSalary) || 0,
           otSalary: parseFloat(p.otSalary) || 0,
+          nightSalary: parseFloat(p.nightSalary) || 0,
           bonus: parseFloat(p.bonus) || 0,
           deduction: parseFloat(p.deduction) || 0,
           totalSalary: parseFloat(p.totalSalary) || 0,
-          status: p.status as "pending" | "calculated" | "paid",
+          status: p.status as "pending" | "calculated" | "paid" | "unpaid",
         })));
       }
     } catch (e) {
@@ -145,10 +120,46 @@ export default function AdminPayrollScreen() {
     }
   };
 
-  const handleMarkPaid = (id: string) => {
-    setPayrolls(payrolls.map(p => p.id === id ? { ...p, status: "paid" } : p));
-    if (selected?.id === id) setSelected({ ...selected, status: "paid" });
-    Alert.alert("Thành công", "Đã đánh dấu đã thanh toán");
+  const handleUpdateStatus = async (id: string, status: "paid" | "unpaid") => {
+    try {
+      const response = await fetch(`${API.BASE_URL}/admin/payroll/${id}/status`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${user?.token}`,
+        },
+        body: JSON.stringify({ status }),
+      });
+      if (response.ok) {
+        setPayrolls(payrolls.map(p => p.id === id ? { ...p, status } : p));
+        if (selected?.id === id) setSelected({ ...selected, status });
+        Alert.alert("Thành công", `Đã cập nhật trạng thái: ${status === "paid" ? "Đã trả lương" : "Chưa trả lương"}`);
+      }
+    } catch (e) {
+      console.error(e);
+      Alert.alert("Lỗi", "Không thể cập nhật trạng thái");
+    }
+  };
+
+  const handleExportIndividual = async (payrollId: string) => {
+    try {
+      const url = `${API.BASE_URL}/admin/payroll/${payrollId}/export`;
+      
+      if (Platform.OS === "web") {
+        const link = document.createElement('a');
+        link.href = url;
+        link.target = '_blank';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        return;
+      }
+      
+      await WebBrowser.openBrowserAsync(url);
+    } catch (e) {
+      console.error(e);
+      Alert.alert("Lỗi", "Không thể xuất file Excel");
+    }
   };
 
   return (
@@ -179,34 +190,59 @@ export default function AdminPayrollScreen() {
           <>
             <Text style={styles.sectionTitle}>Danh sách bảng lương</Text>
             {payrolls.map((p) => (
-          <TouchableOpacity key={p.id} style={styles.card} onPress={() => { setSelected(p); setDetailVisible(true); }}>
-            <View style={styles.cardHeader}>
-              <View>
-                <Text style={styles.name}>{p.name}</Text>
-                <Text style={styles.code}>{p.userCode}</Text>
+              <View key={p.id} style={styles.card}>
+                <TouchableOpacity style={styles.cardContent} onPress={() => { setSelected(p); setDetailVisible(true); }}>
+                  <View style={styles.cardHeader}>
+                    <View>
+                      <Text style={styles.name}>{p.name}</Text>
+                      <Text style={styles.code}>{p.userCode}</Text>
+                    </View>
+                    <View style={[styles.statusBadge,
+                      p.status === "paid" ? styles.badgePaid :
+                      p.status === "calculated" ? styles.badgeCalculated : styles.badgePending
+                    ]}>
+                      <Text style={styles.statusText}>
+                        {p.status === "paid" ? "Đã trả lương" : p.status === "unpaid" ? "Chưa trả lương" : p.status === "calculated" ? "Đã tính" : "Chờ tính"}
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={styles.salaryRow}>
+                    <View style={styles.salaryItem}>
+                      <DollarSign size={14} color={Colors.textMuted} />
+                      <Text style={styles.salaryLabel}>Tổng giờ</Text>
+                      <Text style={styles.salaryValue}>{p.totalHours}h</Text>
+                    </View>
+                    <View style={styles.salaryItem}>
+                      <Text style={styles.totalLabel}>Tổng lương</Text>
+                      <Text style={styles.totalValue}>{p.totalSalary.toLocaleString("vi-VN")}đ</Text>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+
+                <View style={styles.cardActions}>
+                  <TouchableOpacity style={styles.exportBtnSmall} onPress={() => handleExportIndividual(p.id)}>
+                    <FileText size={16} color={Colors.secondary} />
+                    <Text style={styles.exportBtnSmallText}>Xuất Excel</Text>
+                  </TouchableOpacity>
+                  <View style={styles.statusToggleRow}>
+                    <TouchableOpacity
+                      style={[styles.statusToggle, p.status === "unpaid" && styles.statusToggleActive]}
+                      onPress={() => handleUpdateStatus(p.id, "unpaid")}
+                    >
+                      <XCircle size={16} color={p.status === "unpaid" ? "#fff" : Colors.textMuted} />
+                      <Text style={[styles.statusToggleText, p.status === "unpaid" && styles.statusToggleTextActive]}>Chưa trả</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.statusToggle, p.status === "paid" && styles.statusToggleActivePaid]}
+                      onPress={() => handleUpdateStatus(p.id, "paid")}
+                    >
+                      <CheckCircle size={16} color={p.status === "paid" ? "#fff" : Colors.success} />
+                      <Text style={[styles.statusToggleText, p.status === "paid" && styles.statusToggleTextActive]}>Đã trả</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
               </View>
-              <View style={[styles.statusBadge,
-                p.status === "paid" ? styles.badgePaid :
-                p.status === "calculated" ? styles.badgeCalculated : styles.badgePending
-              ]}>
-                <Text style={styles.statusText}>
-                  {p.status === "paid" ? "Đã trả" : p.status === "calculated" ? "Đã tính" : "Chờ tính"}
-                </Text>
-              </View>
-            </View>
-            <View style={styles.salaryRow}>
-              <View style={styles.salaryItem}>
-                <DollarSign size={14} color={Colors.textMuted} />
-                <Text style={styles.salaryLabel}>Tổng giờ</Text>
-                <Text style={styles.salaryValue}>{p.totalHours}h</Text>
-              </View>
-              <View style={styles.salaryItem}>
-                <Text style={styles.totalLabel}>Tổng lương</Text>
-                <Text style={styles.totalValue}>{p.totalSalary.toLocaleString("vi-VN")}đ</Text>
-              </View>
-            </View>
-          </TouchableOpacity>
-        ))}
+            ))}
           </>
         )}
       </ScrollView>
@@ -229,14 +265,17 @@ export default function AdminPayrollScreen() {
                   <Text style={styles.detailTitle}>Giờ công</Text>
                   <DetailRow label="Giờ thường" value={`${selected.normalHours}h`} />
                   <DetailRow label="Giờ OT" value={`${selected.otHours}h`} />
+                  <DetailRow label="Giờ đêm" value={`${selected.nightHours}h`} />
                   <DetailRow label="Đi muộn" value={`${selected.lateMinutes}phút`} />
+                  <DetailRow label="Về sớm" value={`${selected.earlyMinutes}phút`} />
                 </View>
 
                 <View style={styles.detailSection}>
                   <Text style={styles.detailTitle}>Thành tiền</Text>
                   <DetailRow label="Lương cơ bản" value={`${selected.baseSalary.toLocaleString("vi-VN")}đ`} />
                   <DetailRow label="Lương OT" value={`${selected.otSalary.toLocaleString("vi-VN")}đ`} />
-                  <DetailRow label="Thưởng" value={`${selected.bonus.toLocaleString("vi-VN")}đ`} isGreen />
+                  <DetailRow label="Lương đêm" value={`${selected.nightSalary.toLocaleString("vi-VN")}đ`} />
+                  <DetailRow label="Phụ cấp" value={`${selected.bonus.toLocaleString("vi-VN")}đ`} isGreen />
                   <DetailRow label="Khấu trừ" value={`-${selected.deduction.toLocaleString("vi-VN")}đ`} isRed />
                   <View style={styles.totalRow}>
                     <Text style={styles.totalRowLabel}>Tổng cộng</Text>
@@ -244,14 +283,24 @@ export default function AdminPayrollScreen() {
                   </View>
                 </View>
 
-                {selected.status !== "paid" && (
-                  <TouchableOpacity style={styles.payBtn} onPress={() => handleMarkPaid(selected.id)}>
-                    <CheckCircle size={18} color="#fff" />
-                    <Text style={styles.payText}>Đánh dấu đã thanh toán</Text>
+                <View style={styles.statusToggleRow}>
+                  <TouchableOpacity
+                    style={[styles.statusToggle, selected.status === "unpaid" && styles.statusToggleActive]}
+                    onPress={() => handleUpdateStatus(selected.id, "unpaid")}
+                  >
+                    <XCircle size={16} color={selected.status === "unpaid" ? "#fff" : Colors.textMuted} />
+                    <Text style={[styles.statusToggleText, selected.status === "unpaid" && styles.statusToggleTextActive]}>Chưa trả lương</Text>
                   </TouchableOpacity>
-                )}
+                  <TouchableOpacity
+                    style={[styles.statusToggle, selected.status === "paid" && styles.statusToggleActivePaid]}
+                    onPress={() => handleUpdateStatus(selected.id, "paid")}
+                  >
+                    <CheckCircle size={16} color={selected.status === "paid" ? "#fff" : Colors.success} />
+                    <Text style={[styles.statusToggleText, selected.status === "paid" && styles.statusToggleTextActive]}>Đã trả lương</Text>
+                  </TouchableOpacity>
+                </View>
 
-                <TouchableOpacity style={styles.exportBtn}>
+                <TouchableOpacity style={styles.exportBtn} onPress={() => handleExportIndividual(selected.id)}>
                   <FileText size={18} color={Colors.secondary} />
                   <Text style={styles.exportText}>Xuất file Excel</Text>
                 </TouchableOpacity>
@@ -290,7 +339,8 @@ const styles = StyleSheet.create({
   generateBtn: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: Colors.secondary, paddingVertical: 14, borderRadius: 12 },
   generateText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
   sectionTitle: { fontSize: 14, fontWeight: "700" as const, color: Colors.textMuted, textTransform: "uppercase" as const, letterSpacing: 0.5, marginBottom: 10 },
-  card: { backgroundColor: Colors.surface, borderRadius: 16, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
+  card: { backgroundColor: Colors.surface, borderRadius: 16, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
+  cardContent: { padding: 14 },
   cardHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
   name: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
   code: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
@@ -305,6 +355,15 @@ const styles = StyleSheet.create({
   salaryValue: { fontSize: 12, fontWeight: "700" as const, color: Colors.text },
   totalLabel: { fontSize: 12, fontWeight: "700" as const, color: Colors.secondary },
   totalValue: { fontSize: 16, fontWeight: "800" as const, color: Colors.secondary },
+  cardActions: { flexDirection: "row", justifyContent: "space-between", gap: 10, paddingHorizontal: 14, paddingBottom: 14, borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: 10 },
+  exportBtnSmall: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(0,200,151,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
+  exportBtnSmallText: { color: Colors.secondary, fontSize: 12, fontWeight: "700" as const },
+  statusToggleRow: { flexDirection: "row", gap: 8, flex: 1 },
+  statusToggle: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border, paddingVertical: 8, borderRadius: 10 },
+  statusToggleActive: { borderColor: Colors.danger, backgroundColor: "rgba(230,57,70,0.1)" },
+  statusToggleActivePaid: { borderColor: Colors.success, backgroundColor: Colors.success },
+  statusToggleText: { fontSize: 12, fontWeight: "700" as const, color: Colors.text },
+  statusToggleTextActive: { color: "#fff" },
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" },
   modalCard: { backgroundColor: Colors.primary, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "90%" },
   modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderBottomWidth: 1, borderBottomColor: Colors.border },
@@ -320,8 +379,6 @@ const styles = StyleSheet.create({
   totalRow: { flexDirection: "row", justifyContent: "space-between", paddingTop: 10, marginTop: 8, borderTopWidth: 1, borderTopColor: Colors.border },
   totalRowLabel: { fontSize: 14, fontWeight: "700" as const, color: Colors.text },
   totalRowValue: { fontSize: 18, fontWeight: "800" as const, color: Colors.secondary },
-  payBtn: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: Colors.success, paddingVertical: 14, borderRadius: 12, marginTop: 4 },
-  payText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
   exportBtn: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,200,151,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingVertical: 14, borderRadius: 12, marginTop: 8 },
   exportText: { color: Colors.secondary, fontSize: 14, fontWeight: "700" as const },
 });

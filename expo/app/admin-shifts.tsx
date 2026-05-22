@@ -323,7 +323,7 @@ export default function AdminShiftsScreen() {
               <View style={styles.infoGrid}>
                 <Info icon={<Clock size={14} color={Colors.textMuted} />} label="Giờ" value={`${formatSqlTime(s.startTime)} - ${formatSqlTime(s.endTime)}`} />
                 <Info icon={<Target size={14} color={Colors.textMuted} />} label="Địa điểm" value={s.targetName || "Chưa chọn"} />
-                <Info icon={<User size={14} color={Colors.textMuted} />} label="Nhân viên" value={s.fullName || s.userCode || "Chưa phân công"} />
+                <Info icon={<User  color={Colors.textMuted} />} label="Nhân viên" value={s.fullName || s.userCode || "Chưa phân công"} />
               </View>
               <View style={styles.actions}>
                 <TouchableOpacity style={styles.actionBtn} onPress={() => openEdit(s)}>

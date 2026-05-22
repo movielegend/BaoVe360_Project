@@ -12,11 +12,14 @@ import {
   TextInput,
   Modal,
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { CalendarDays, Clock, MapPin, FileText, Send, X, ChevronDown } from "lucide-react-native";
 import { API } from "@/constants/api";
 import { notify } from "@/utils/notify";
 import VnCalendarPicker from "@/components/VnCalendarPicker";
+import { useRealtimeData } from "@/hooks/useRealtimeData";
 import {
   formatSqlTime,
   formatRequestApplyDate,
@@ -79,6 +82,22 @@ export default function ScheduleScreen() {
   const [selectedDateDisplay, setSelectedDateDisplay] = useState("");
   const [selectedShift, setSelectedShift] = useState<Shift | null>(null);
   const [otHours, setOtHours] = useState("");
+
+  useRealtimeData({
+    onShiftCreated: (newShift) => {
+      setShifts(prev => {
+        const exists = prev.some(s => s.id === newShift.id);
+        if (exists) return prev;
+        return [newShift as Shift, ...prev];
+      });
+    },
+    onShiftUpdated: (updatedShift) => {
+      setShifts(prev => prev.map(s => s.id === updatedShift.id ? updatedShift as Shift : s));
+    },
+    onShiftDeleted: (data) => {
+      setShifts(prev => prev.filter(s => s.id !== data.id));
+    },
+  });
 
   const fetchData = useCallback(async () => {
     if (!user?.token) return;
@@ -216,93 +235,99 @@ export default function ScheduleScreen() {
   const sortedRequests = useMemo(() => requests, [requests]);
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Lịch làm việc</Text>
-        <Text style={styles.headerSubtitle}>{user?.team}</Text>
-        <Text style={styles.headerTime}>Giờ VN: {formatVietnamTimeNow()}</Text>
-      </View>
+    <>
+      <ScrollView style={styles.container} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>Lịch làm việc</Text>
+          <Text style={styles.headerSubtitle}>{user?.team}</Text>
+          <Text style={styles.headerTime}>Giờ VN: {formatVietnamTimeNow()}</Text>
+        </View>
 
-      <View style={styles.requestButtons}>
-        <TouchableOpacity style={[styles.requestBtn, styles.leaveBtn]} onPress={() => openRequest("leave")}>
-          <FileText size={18} color="#fff" />
-          <Text style={styles.requestBtnText}>Xin nghỉ</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={[styles.requestBtn, styles.swapBtn]} onPress={() => openRequest("swap")}>
-          <Clock size={18} color="#fff" />
-          <Text style={styles.requestBtnText}>Đổi ca</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={[styles.requestBtn, styles.otBtn]} onPress={() => openRequest("ot")}>
-          <CalendarDays size={18} color="#fff" />
-          <Text style={styles.requestBtnText}>Đăng ký OT</Text>
-        </TouchableOpacity>
-      </View>
+        <View style={styles.requestButtons}>
+          <TouchableOpacity style={[styles.requestBtn, styles.leaveBtn]} onPress={() => openRequest("leave")}>
+            <FileText size={18} color="#fff" />
+            <Text style={styles.requestBtnText}>Xin nghỉ</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.requestBtn, styles.swapBtn]} onPress={() => openRequest("swap")}>
+            <Clock size={18} color="#fff" />
+            <Text style={styles.requestBtnText}>Đổi ca</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.requestBtn, styles.otBtn]} onPress={() => openRequest("ot")}>
+            <CalendarDays size={18} color="#fff" />
+            <Text style={styles.requestBtnText}>Đăng ký OT</Text>
+          </TouchableOpacity>
+        </View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Yêu cầu của tôi</Text>
-        {isLoadingRequests ? (
-          <ActivityIndicator color={Colors.secondary} style={{ marginVertical: 16 }} />
-        ) : sortedRequests.length === 0 ? (
-          <Text style={styles.emptyHint}>Chưa có yêu cầu nào</Text>
-        ) : (
-          sortedRequests.map((r) => {
-            const st = STATUS_LABEL[r.status] || STATUS_LABEL.pending;
-            return (
-              <View key={`request-${r.id}`} style={styles.requestCard}>
-                <View style={styles.requestCardHeader}>
-                  <Text style={styles.requestType}>{REQUEST_LABEL[r.requestType]}</Text>
-                  <View style={[styles.statusBadge, st.style === "ok" ? styles.statusOk : st.style === "reject" ? styles.statusReject : styles.statusPending]}>
-                    <Text style={styles.statusText}>{st.text}</Text>
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Yêu cầu của tôi</Text>
+          {isLoadingRequests ? (
+            <ActivityIndicator color={Colors.secondary} style={{ marginVertical: 16 }} />
+          ) : sortedRequests.length === 0 ? (
+            <Text style={styles.emptyHint}>Chưa có yêu cầu nào</Text>
+          ) : (
+            sortedRequests.map((r) => {
+              const st = STATUS_LABEL[r.status] || STATUS_LABEL.pending;
+              return (
+                <View key={`request-${r.id}`} style={styles.requestCard}>
+                  <View style={styles.requestCardHeader}>
+                    <Text style={styles.requestType}>{REQUEST_LABEL[r.requestType]}</Text>
+                    <View style={[styles.statusBadge, st.style === "ok" ? styles.statusOk : st.style === "reject" ? styles.statusReject : styles.statusPending]}>
+                      <Text style={styles.statusText}>{st.text}</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.requestMeta}>
+                    Ngày áp dụng: <Text style={styles.requestMetaBold}>{formatRequestApplyDate(r.requestDate)}</Text>
+                  </Text>
+                  <Text style={styles.requestMeta}>
+                    Gửi lúc: <Text style={styles.requestMetaBold}>{formatVietnamDateTime(r.createdAt || r.requestDate)}</Text>
+                  </Text>
+                  {r.description ? <Text style={styles.requestDesc}>{r.description}</Text> : null}
+                </View>
+              );
+            })
+          )}
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Ca trực sắp tới</Text>
+          {isLoadingShifts ? (
+            <ActivityIndicator size="large" color={Colors.secondary} style={{ marginVertical: 24 }} />
+          ) : shifts.length === 0 ? (
+            <Text style={styles.emptyHint}>Chưa có ca trực được phân</Text>
+          ) : (
+            shifts.map((shift) => (
+              <View key={`shift-${shift.id}`} style={styles.shiftCard}>
+                <View style={styles.shiftRow}>
+                  <View style={[styles.dateBadge, shift.status === "confirmed" ? styles.confirmedBadge : styles.pendingBadge]}>
+                    <Text style={styles.dateDay}>{formatRequestApplyDate(shift.shiftDate).slice(0, 2)}</Text>
+                    <Text style={styles.dateMonth}>{formatRequestApplyDate(shift.shiftDate).slice(3, 10)}</Text>
+                  </View>
+                  <View style={styles.shiftInfo}>
+                    <Text style={styles.shiftName}>{shift.name}</Text>
+                    <Text style={styles.shiftDateLine}>{formatShiftDateLong(shift.shiftDate)}</Text>
+                    <View style={styles.shiftDetail}>
+                      <Clock size={12} color={Colors.textMuted} />
+                      <Text style={styles.shiftTime}>{formatSqlTime(shift.startTime)} – {formatSqlTime(shift.endTime)}</Text>
+                    </View>
+                    <View style={styles.shiftDetail}>
+                      <MapPin size={12} color={Colors.textMuted} />
+                      <Text style={styles.shiftTarget}>{shift.targetName || "Chưa có địa điểm"}</Text>
+                    </View>
                   </View>
                 </View>
-                <Text style={styles.requestMeta}>
-                  Ngày áp dụng: <Text style={styles.requestMetaBold}>{formatRequestApplyDate(r.requestDate)}</Text>
-                </Text>
-                <Text style={styles.requestMeta}>
-                  Gửi lúc: <Text style={styles.requestMetaBold}>{formatVietnamDateTime(r.createdAt || r.requestDate)}</Text>
-                </Text>
-                {r.description ? <Text style={styles.requestDesc}>{r.description}</Text> : null}
               </View>
-            );
-          })
-        )}
-      </View>
-
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Ca trực sắp tới</Text>
-        {isLoadingShifts ? (
-          <ActivityIndicator size="large" color={Colors.secondary} style={{ marginVertical: 24 }} />
-        ) : shifts.length === 0 ? (
-          <Text style={styles.emptyHint}>Chưa có ca trực được phân</Text>
-        ) : (
-          shifts.map((shift) => (
-            <View key={`shift-${shift.id}`} style={styles.shiftCard}>
-              <View style={styles.shiftRow}>
-                <View style={[styles.dateBadge, shift.status === "confirmed" ? styles.confirmedBadge : styles.pendingBadge]}>
-                  <Text style={styles.dateDay}>{formatRequestApplyDate(shift.shiftDate).slice(0, 2)}</Text>
-                  <Text style={styles.dateMonth}>{formatRequestApplyDate(shift.shiftDate).slice(3, 10)}</Text>
-                </View>
-                <View style={styles.shiftInfo}>
-                  <Text style={styles.shiftName}>{shift.name}</Text>
-                  <Text style={styles.shiftDateLine}>{formatShiftDateLong(shift.shiftDate)}</Text>
-                  <View style={styles.shiftDetail}>
-                    <Clock size={12} color={Colors.textMuted} />
-                    <Text style={styles.shiftTime}>{formatSqlTime(shift.startTime)} – {formatSqlTime(shift.endTime)}</Text>
-                  </View>
-                  <View style={styles.shiftDetail}>
-                    <MapPin size={12} color={Colors.textMuted} />
-                    <Text style={styles.shiftTarget}>{shift.targetName || "Chưa có địa điểm"}</Text>
-                  </View>
-                </View>
-              </View>
-            </View>
-          ))
-        )}
-      </View>
+            ))
+          )}
+        </View>
+      </ScrollView>
 
       <Modal visible={modalVisible} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <ScrollView contentContainerStyle={styles.modalScroll}>
+        <KeyboardAvoidingView 
+          style={styles.modalOverlay} 
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          keyboardVerticalOffset={Platform.OS === "ios" ? 60 : 20}
+        >
+          <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled">
             <View style={styles.modalContent}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>{REQUEST_LABEL[requestType]}</Text>
@@ -312,7 +337,10 @@ export default function ScheduleScreen() {
               </View>
 
               <Text style={styles.modalLabel}>Ngày áp dụng</Text>
-              <TouchableOpacity style={styles.datePickerBtn} onPress={() => setCalendarVisible(true)}>
+              <TouchableOpacity style={styles.datePickerBtn} onPress={() => {
+                setModalVisible(false);
+                setTimeout(() => setCalendarVisible(true), 300);
+              }}>
                 <CalendarDays size={20} color={Colors.secondary} />
                 <Text style={[styles.datePickerText, !selectedDateDisplay && { color: Colors.textMuted }]}>
                   {selectedDateDisplay || "Chạm để mở lịch chọn ngày"}
@@ -374,20 +402,25 @@ export default function ScheduleScreen() {
               </TouchableOpacity>
             </View>
           </ScrollView>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <VnCalendarPicker
         visible={calendarVisible}
         value={selectedDateKey}
         title="Chọn ngày áp dụng"
-        onClose={() => setCalendarVisible(false)}
+        onClose={() => {
+          setCalendarVisible(false);
+          setTimeout(() => setModalVisible(true), 300);
+        }}
         onSelect={(key, display) => {
           setSelectedDateKey(key);
           setSelectedDateDisplay(display);
+          setCalendarVisible(false);
+          setTimeout(() => setModalVisible(true), 300);
         }}
       />
-    </ScrollView>
+    </>
   );
 }
 

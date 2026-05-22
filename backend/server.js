@@ -6,7 +6,14 @@ const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const http = require('http');
+const { Server } = require('socket.io');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
+
+const {
+  normalizeEmail: normalizeEmailUtil,
+  isValidEmail: isValidEmailUtil,
+} = require('./utils/email');
 
 const {
   parseEmbeddingPayload,
@@ -14,27 +21,48 @@ const {
   verifyFaceEmbedding,
 } = require('./utils/faceEmbedding');
 const { computeEmbeddingFromPhoto } = require('./utils/faceRecognition');
-const {
-  sendOtpEmail,
-  isEmailConfigured,
-  normalizeEmail,
-  isValidEmail,
-  maskEmail,
-} = require('./utils/email');
+function normalizeEmail(email) {
+  return normalizeEmailUtil(email);
+}
+
+function isValidEmail(email) {
+  return isValidEmailUtil(email);
+}
+
+/** Giới hạn thử quên mật khẩu sai — key: số điện thoại */
+const forgotPasswordAttempts = new Map();
+const FORGOT_PW_MAX_ATTEMPTS = 5;
+const FORGOT_PW_LOCK_MS = 15 * 60 * 1000;
+
+function assertForgotPasswordAllowed(phone) {
+  const key = normalizePhone(phone);
+  const entry = forgotPasswordAttempts.get(key);
+  if (entry?.lockUntil && Date.now() < entry.lockUntil) {
+    const mins = Math.ceil((entry.lockUntil - Date.now()) / 60000);
+    const err = new Error(`Thử quá nhiều lần. Vui lòng thử lại sau ${mins} phút hoặc liên hệ quản trị viên.`);
+    err.statusCode = 429;
+    throw err;
+  }
+}
+
+function recordForgotPasswordFailure(phone) {
+  const key = normalizePhone(phone);
+  const entry = forgotPasswordAttempts.get(key) || { count: 0, lockUntil: 0 };
+  entry.count += 1;
+  if (entry.count >= FORGOT_PW_MAX_ATTEMPTS) {
+    entry.lockUntil = Date.now() + FORGOT_PW_LOCK_MS;
+    entry.count = 0;
+  }
+  forgotPasswordAttempts.set(key, entry);
+}
+
+function clearForgotPasswordAttempts(phone) {
+  forgotPasswordAttempts.delete(normalizePhone(phone));
+}
 
 const app = express();
 const PORT = process.env.PORT || 3001;
 const JWT_SECRET = process.env.JWT_SECRET || 'baove360-secret-key-2026';
-
-/** OTP tạm (gửi qua email SMTP) */
-const otpStore = new Map();
-const OTP_TTL_MS = 5 * 60 * 1000;
-const OTP_MAX_ATTEMPTS = 5;
-const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
-
-function generateOtpCode() {
-  return String(Math.floor(100000 + Math.random() * 900000));
-}
 
 function normalizePhone(phone) {
   return String(phone || '').replace(/\D/g, '').replace(/^84/, '0');
@@ -87,8 +115,8 @@ async function getPool() {
         targetId INT NOT NULL,
         status NVARCHAR(20) DEFAULT 'active',
         assignedBy INT NULL,
-        assignedAt DATETIME2 DEFAULT GETDATE(),
-        revokedAt DATETIME2 NULL,
+        assignedAt DATETIMEOFFSET DEFAULT SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'),
+        revokedAt DATETIMEOFFSET NULL,
         CONSTRAINT FK_TargetAssignments_User FOREIGN KEY (userId) REFERENCES Users(id),
         CONSTRAINT FK_TargetAssignments_Target FOREIGN KEY (targetId) REFERENCES Targets(id)
       );
@@ -100,9 +128,9 @@ async function getPool() {
       IF COL_LENGTH('dbo.TargetAssignments','assignedBy') IS NULL
         ALTER TABLE TargetAssignments ADD assignedBy INT NULL;
       IF COL_LENGTH('dbo.TargetAssignments','assignedAt') IS NULL
-        ALTER TABLE TargetAssignments ADD assignedAt DATETIME2 NULL;
+        ALTER TABLE TargetAssignments ADD assignedAt DATETIMEOFFSET NULL;
       IF COL_LENGTH('dbo.TargetAssignments','revokedAt') IS NULL
-        ALTER TABLE TargetAssignments ADD revokedAt DATETIME2 NULL;
+        ALTER TABLE TargetAssignments ADD revokedAt DATETIMEOFFSET NULL;
     END
   `);
 }
@@ -153,6 +181,11 @@ function vnTodayKey() {
   return `${map.year}-${map.month}-${map.day}`;
 }
 
+/** Thời gian hiện tại theo múi giờ Việt Nam */
+function vnNow() {
+  return new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }));
+}
+
 // ===================== AUTH =====================
 app.post('/api/auth/login', async (req, res) => {
   try {
@@ -198,7 +231,7 @@ app.post('/api/auth/register', async (req, res) => {
       .input('phone', sql.NVarChar, phone)
       .input('passwordHash', sql.NVarChar, hash)
       .input('idCard', sql.NVarChar, idCard)
-      .query(`INSERT INTO PendingRegistrations (fullName, phone, idCard, passwordHash, status) VALUES (@fullName, @phone, @idCard, @passwordHash, 'pending')`);
+      .query(`INSERT INTO PendingRegistrations (fullName, phone, idCard, passwordHash, status, createdAt) VALUES (@fullName, @phone, @idCard, @passwordHash, 'pending', SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'))`);
     res.json({ message: 'Đăng ký thành công, vui lòng chờ admin duyệt' });
   } catch (e) {
     console.error(e);
@@ -208,29 +241,35 @@ app.post('/api/auth/register', async (req, res) => {
 
 app.post('/api/auth/register-with-images', upload.fields([{ name: 'idCardFront' }, { name: 'idCardBack' }, { name: 'facePhoto' }]), async (req, res) => {
   try {
-    const { fullName, phone, email, password, idCard, verificationToken } = req.body;
-    if (!verificationToken) {
-      return res.status(400).json({ error: 'Chưa xác minh OTP. Vui lòng hoàn tất bước xác nhận mã OTP.' });
+    const { fullName, phone, email, password, idCard } = req.body;
+    if (!fullName?.trim() || !phone?.trim() || !idCard?.trim() || !password) {
+      return res.status(400).json({ error: 'Vui lòng nhập đầy đủ thông tin đăng ký' });
     }
-    let otpPayload;
-    try {
-      otpPayload = jwt.verify(verificationToken, JWT_SECRET);
-    } catch {
-      return res.status(400).json({ error: 'Phiên xác minh OTP hết hạn. Vui lòng gửi lại mã OTP.' });
+    if (!/^[0-9]{10}$/.test(String(phone).trim())) {
+      return res.status(400).json({ error: 'Số điện thoại phải có 10 số' });
     }
-    if (otpPayload.purpose !== 'register') {
-      return res.status(400).json({ error: 'Token xác minh không hợp lệ' });
+    if (!/^[0-9]{12}$/.test(String(idCard).trim())) {
+      return res.status(400).json({ error: 'Số CCCD phải có 12 số' });
     }
-    if (otpPayload.phone !== phone?.trim() || otpPayload.idCard !== idCard?.trim()) {
-      return res.status(400).json({ error: 'Thông tin không khớp với OTP đã xác minh' });
-    }
-    if (otpPayload.email !== normalizeEmail(email)) {
-      return res.status(400).json({ error: 'Email không khớp với bước xác minh OTP' });
-    }
-    if (otpPayload.fullName !== fullName?.trim()) {
-      return res.status(400).json({ error: 'Họ tên không khớp với bước xác minh OTP' });
+    const emailNorm = email?.trim() ? normalizeEmail(email) : null;
+    if (emailNorm && !isValidEmail(emailNorm)) {
+      return res.status(400).json({ error: 'Email không hợp lệ' });
     }
     const pool = await getPool();
+
+    const dupPhone = await pool.request().input('phone', sql.NVarChar, phone.trim())
+      .query('SELECT id FROM Users WHERE phone = @phone');
+    if (dupPhone.recordset.length) {
+      return res.status(400).json({ error: 'Số điện thoại đã được đăng ký' });
+    }
+    if (emailNorm) {
+      const dupEmail = await pool.request().input('email', sql.NVarChar, emailNorm)
+        .query(`SELECT id FROM Users WHERE LOWER(email) = @email
+          UNION SELECT id FROM PendingRegistrations WHERE LOWER(email) = @email AND status = 'pending'`);
+      if (dupEmail.recordset.length) {
+        return res.status(400).json({ error: 'Email đã được sử dụng hoặc đang chờ duyệt' });
+      }
+    }
     
     const checkUserResult = await pool.request()
       .input('idCard', sql.NVarChar, idCard)
@@ -263,14 +302,14 @@ app.post('/api/auth/register-with-images', upload.fields([{ name: 'idCardFront' 
     await pool.request()
       .input('fullName', sql.NVarChar, fullName)
       .input('phone', sql.NVarChar, phone)
-      .input('email', sql.NVarChar, normalizeEmail(email))
+      .input('email', sql.NVarChar, emailNorm)
       .input('passwordHash', sql.NVarChar, hash)
       .input('idCard', sql.NVarChar, idCard)
       .input('front', sql.NVarChar, front)
       .input('back', sql.NVarChar, back)
       .input('facePhoto', sql.NVarChar, facePhoto)
-      .query(`INSERT INTO PendingRegistrations (fullName, phone, email, idCard, passwordHash, idCardFrontImage, idCardBackImage, facePhoto, status) 
-               VALUES (@fullName, @phone, @email, @idCard, @passwordHash, @front, @back, @facePhoto, 'pending')`);
+      .query(`INSERT INTO PendingRegistrations (fullName, phone, email, idCard, passwordHash, idCardFrontImage, idCardBackImage, facePhoto, status, createdAt) 
+               VALUES (@fullName, @phone, @email, @idCard, @passwordHash, @front, @back, @facePhoto, 'pending', SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'))`);
     
     res.json({ message: 'Đăng ký thành công, vui lòng chờ admin duyệt' });
   } catch (e) {
@@ -283,226 +322,55 @@ app.post('/api/auth/register-with-images', upload.fields([{ name: 'idCardFront' 
   }
 });
 
+/** Quên mật khẩu: xác minh SĐT + CCCD (khớp hồ sơ đã duyệt) rồi đặt mật khẩu mới */
 app.post('/api/auth/forgot-password', async (req, res) => {
   try {
     const { phone, idCard, newPassword } = req.body;
-    const pool = await getPool();
-    const result = await pool.request()
-      .input('phone', sql.NVarChar, phone)
-      .input('idCard', sql.NVarChar, idCard)
-      .query('SELECT * FROM Users WHERE phone = @phone AND idCard = @idCard');
-    if (!result.recordset[0]) return res.status(400).json({ error: 'Thông tin không khớp' });
-    const hash = await bcrypt.hash(newPassword, 10);
-    await pool.request()
-      .input('phone', sql.NVarChar, phone)
-      .input('hash', sql.NVarChar, hash)
-      .query('UPDATE Users SET passwordHash = @hash WHERE phone = @phone');
-    res.json({ message: 'Đổi mật khẩu thành công' });
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ error: e.message });
-  }
-});
+    const phoneInput = String(phone || '').trim();
+    const idCardNorm = String(idCard || '').trim();
 
-/** Gửi OTP email — purpose: register | forgot_password */
-app.post('/api/auth/otp/send', async (req, res) => {
-  try {
-    const { email, phone, purpose, fullName, idCard } = req.body;
-    const normalizedEmail = normalizeEmail(email);
-    if (!isValidEmail(normalizedEmail)) {
-      return res.status(400).json({ error: 'Email không hợp lệ' });
+    if (!/^[0-9]{10}$/.test(phoneInput)) {
+      return res.status(400).json({ error: 'Số điện thoại phải có 10 số' });
     }
-    const otpPurpose = purpose === 'register' ? 'register' : 'forgot_password';
-    const pool = await getPool();
-    let targetEmail = normalizedEmail;
-
-    if (otpPurpose === 'register') {
-      if (!fullName?.trim() || !idCard?.trim()) {
-        return res.status(400).json({ error: 'Vui lòng nhập họ tên và số CCCD' });
-      }
-      if (!/^[0-9]{10}$/.test(String(phone).trim())) {
-        return res.status(400).json({ error: 'Số điện thoại phải có 10 số' });
-      }
-      if (!/^[0-9]{12}$/.test(String(idCard).trim())) {
-        return res.status(400).json({ error: 'Số CCCD phải có 12 số' });
-      }
-      const dupUser = await pool.request().input('phone', sql.NVarChar, phone.trim())
-        .query('SELECT id FROM Users WHERE phone = @phone');
-      if (dupUser.recordset.length) {
-        return res.status(400).json({ error: 'Số điện thoại đã được đăng ký' });
-      }
-      const dupEmail = await pool.request().input('email', sql.NVarChar, normalizedEmail)
-        .query(`SELECT id FROM Users WHERE LOWER(email) = @email
-          UNION SELECT id FROM PendingRegistrations WHERE LOWER(email) = @email AND status = 'pending'`);
-      if (dupEmail.recordset.length) {
-        return res.status(400).json({ error: 'Email đã được sử dụng hoặc đang chờ duyệt' });
-      }
-      const dupId = await pool.request().input('idCard', sql.NVarChar, idCard.trim())
-        .query(`SELECT id FROM Users WHERE idCard = @idCard
-          UNION SELECT id FROM PendingRegistrations WHERE idCard = @idCard AND status = 'pending'`);
-      if (dupId.recordset.length) {
-        return res.status(400).json({ error: 'Số CCCD đã được sử dụng hoặc đang chờ duyệt' });
-      }
-    } else {
-      const userResult = await pool.request()
-        .input('email', sql.NVarChar, normalizedEmail)
-        .query(`SELECT id, phone, fullName, email FROM Users
-          WHERE LOWER(email) = @email AND isActive = 1 AND status = 'approved'`);
-      const user = userResult.recordset[0];
-      if (!user) {
-        return res.status(400).json({ error: 'Email chưa được đăng ký hoặc tài khoản chưa được duyệt' });
-      }
-      if (!user.email) {
-        return res.status(400).json({
-          error: 'Tài khoản chưa có email. Vui lòng liên hệ quản trị viên để cập nhật email.',
-        });
-      }
-      targetEmail = normalizeEmail(user.email);
+    if (!/^[0-9]{12}$/.test(idCardNorm)) {
+      return res.status(400).json({ error: 'Số CCCD phải có 12 số' });
     }
-
-    const key = `${otpPurpose}:${targetEmail}`;
-    const prev = otpStore.get(key);
-    if (prev?.lastSentAt && Date.now() - prev.lastSentAt < OTP_RESEND_COOLDOWN_MS) {
-      const retryAfterSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (Date.now() - prev.lastSentAt)) / 1000);
-      return res.status(429).json({
-        error: `Vui lòng đợi ${retryAfterSec} giây trước khi gửi lại mã OTP`,
-        retryAfterSec,
-      });
-    }
-
-    const code = generateOtpCode();
-    let sendResult;
-    try {
-      sendResult = await sendOtpEmail(targetEmail, code);
-    } catch (mailErr) {
-      return res.status(500).json({ error: mailErr.message || 'Không gửi được email OTP' });
-    }
-    if (sendResult?.delivered === false) {
-      return res.status(503).json({
-        error:
-          'Chế độ dev: chưa gửi email thật. Admin thêm RESEND_API_KEY vào backend/.env (một lần).',
-        devOtp: process.env.OTP_DEBUG === '1' ? code : undefined,
-      });
-    }
-
-    const entry = {
-      code,
-      expiresAt: Date.now() + OTP_TTL_MS,
-      attempts: 0,
-      lastSentAt: Date.now(),
-      email: targetEmail,
-      purpose: otpPurpose,
-    };
-    if (otpPurpose === 'register') {
-      entry.fullName = fullName.trim();
-      entry.idCard = idCard.trim();
-      entry.phone = phone.trim();
-    } else {
-      const userResult = await pool.request().input('email', sql.NVarChar, targetEmail)
-        .query(`SELECT id FROM Users WHERE LOWER(email) = @email AND isActive = 1`);
-      entry.userId = userResult.recordset[0]?.id;
-    }
-    otpStore.set(key, entry);
-
-    const payload = {
-      message: `Đã gửi mã OTP tới ${maskEmail(targetEmail)}. Kiểm tra hộp thư (cả thư rác). Mã có hiệu lực 5 phút.`,
-      maskedEmail: maskEmail(targetEmail),
-      canResendAfterSec: 60,
-      emailConfigured: isEmailConfigured(),
-    };
-    if (process.env.OTP_DEBUG === '1') {
-      payload.devOtp = code;
-    }
-    res.json(payload);
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ error: e.message });
-  }
-});
-
-/** Xác minh OTP đăng ký — trả token để hoàn tất bước 3 */
-app.post('/api/auth/otp/verify-register', async (req, res) => {
-  try {
-    const { email, code } = req.body;
-    const normalized = normalizeEmail(email);
-    if (!normalized || !code) {
-      return res.status(400).json({ error: 'Thiếu email hoặc mã OTP' });
-    }
-    const key = `register:${normalized}`;
-    const entry = otpStore.get(key);
-    if (!entry) return res.status(400).json({ error: 'Mã OTP hết hạn hoặc chưa được gửi' });
-    if (Date.now() > entry.expiresAt) {
-      otpStore.delete(key);
-      return res.status(400).json({ error: 'Mã OTP đã hết hạn. Vui lòng gửi lại mã.' });
-    }
-    entry.attempts += 1;
-    if (entry.attempts > OTP_MAX_ATTEMPTS) {
-      otpStore.delete(key);
-      return res.status(400).json({ error: 'Nhập sai quá số lần. Vui lòng gửi lại mã OTP.' });
-    }
-    if (String(code).trim() !== entry.code) {
-      return res.status(400).json({ error: 'Mã OTP không đúng. Vui lòng nhập lại.' });
-    }
-    const verificationToken = jwt.sign(
-      {
-        purpose: 'register',
-        email: entry.email,
-        phone: entry.phone,
-        fullName: entry.fullName,
-        idCard: entry.idCard,
-      },
-      JWT_SECRET,
-      { expiresIn: '30m' }
-    );
-    otpStore.delete(key);
-    res.json({
-      message: 'Xác minh OTP thành công',
-      verificationToken,
-      fullName: entry.fullName,
-      phone: entry.phone,
-      email: entry.email,
-      idCard: entry.idCard,
-    });
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ error: e.message });
-  }
-});
-
-/** Xác minh OTP và đặt lại mật khẩu */
-app.post('/api/auth/otp/reset-password', async (req, res) => {
-  try {
-    const { email, code, newPassword } = req.body;
-    const normalized = normalizeEmail(email);
-    if (!normalized || !code || !newPassword) {
-      return res.status(400).json({ error: 'Thiếu thông tin' });
-    }
-    if (String(newPassword).length < 6) {
+    if (!newPassword || String(newPassword).length < 6) {
       return res.status(400).json({ error: 'Mật khẩu mới tối thiểu 6 ký tự' });
     }
-    const key = `forgot_password:${normalized}`;
-    const entry = otpStore.get(key);
-    if (!entry) return res.status(400).json({ error: 'Mã OTP hết hạn hoặc chưa được gửi' });
-    if (Date.now() > entry.expiresAt) {
-      otpStore.delete(key);
-      return res.status(400).json({ error: 'Mã OTP đã hết hạn' });
+
+    try {
+      assertForgotPasswordAllowed(phoneInput);
+    } catch (e) {
+      return res.status(e.statusCode || 429).json({ error: e.message });
     }
-    entry.attempts += 1;
-    if (entry.attempts > OTP_MAX_ATTEMPTS) {
-      otpStore.delete(key);
-      return res.status(400).json({ error: 'Nhập sai quá số lần cho phép. Vui lòng gửi lại mã.' });
-    }
-    if (String(code).trim() !== entry.code) {
-      return res.status(400).json({ error: 'Mã OTP không đúng' });
-    }
-    const hash = await bcrypt.hash(newPassword, 10);
+
     const pool = await getPool();
+    const result = await pool.request()
+      .input('phone', sql.NVarChar, phoneInput)
+      .input('idCard', sql.NVarChar, idCardNorm)
+      .query(`SELECT id, status FROM Users
+              WHERE phone = @phone AND idCard = @idCard AND isActive = 1`);
+
+    const user = result.recordset[0];
+    if (!user) {
+      recordForgotPasswordFailure(phoneInput);
+      return res.status(400).json({
+        error: 'Số điện thoại và CCCD không khớp tài khoản. Kiểm tra lại hoặc liên hệ quản trị viên.',
+      });
+    }
+    if (user.status !== 'approved') {
+      return res.status(400).json({ error: 'Tài khoản chưa được duyệt. Vui lòng liên hệ quản trị viên.' });
+    }
+
+    const hash = await bcrypt.hash(newPassword, 10);
     await pool.request()
-      .input('id', sql.Int, entry.userId)
+      .input('id', sql.Int, user.id)
       .input('hash', sql.NVarChar, hash)
       .query('UPDATE Users SET passwordHash = @hash WHERE id = @id');
-    otpStore.delete(key);
-    res.json({ message: 'Đặt lại mật khẩu thành công. Vui lòng đăng nhập.' });
+
+    clearForgotPasswordAttempts(phoneInput);
+    res.json({ message: 'Đổi mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.' });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -627,7 +495,7 @@ app.post('/api/face-data/register', authMiddleware, async (req, res) => {
         .input('userId', sql.Int, req.user.id)
         .input('photoUri', sql.NVarChar, savedPhotoPath)
         .input('faceEmbedding', sql.VarBinary(sql.MAX), embeddingBuf)
-        .query(`UPDATE FaceData SET photoUri = @photoUri, faceEmbedding = @faceEmbedding, updatedAt = GETDATE() WHERE userId = @userId`);
+        .query(`UPDATE FaceData SET photoUri = @photoUri, faceEmbedding = @faceEmbedding, updatedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE userId = @userId`);
     } else {
       await pool.request()
         .input('userId', sql.Int, req.user.id)
@@ -664,7 +532,7 @@ app.post('/api/face-data/sync-embedding', authMiddleware, async (req, res) => {
     await pool.request()
       .input('userId', sql.Int, req.user.id)
       .input('faceEmbedding', sql.VarBinary(sql.MAX), embeddingBuf)
-      .query('UPDATE FaceData SET faceEmbedding = @faceEmbedding, updatedAt = GETDATE() WHERE userId = @userId');
+      .query(`UPDATE FaceData SET faceEmbedding = @faceEmbedding, updatedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE userId = @userId`);
 
     res.json({ message: 'Đã đồng bộ dữ liệu khuôn mặt' });
   } catch (e) {
@@ -743,8 +611,72 @@ app.post('/api/checkin', authMiddleware, async (req, res) => {
       .input('faceVerified', sql.Bit, 1)
       .input('isInside', sql.Bit, distanceMeters <= 50 ? 1 : 0)
       .query(`INSERT INTO CheckIns (userId, targetId, shiftId, checkType, checkTime, latitude, longitude, distanceMeters, photoUri, faceVerified, isInsideGeofence, isOfflineSync, syncedAt)
-              VALUES (@userId, @targetId, @shiftId, @checkType, @checkTime, @lat, @lng, @distance, @photo, @faceVerified, @isInside, 0, GETDATE())`);
+              VALUES (@userId, @targetId, @shiftId, @checkType, @checkTime, @lat, @lng, @distance, @photo, @faceVerified, @isInside, 0, SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'));
+              SELECT SCOPE_IDENTITY() as id;`);
+
+    // Get the full check-in data with user and target info
+    const checkInResult = await pool.request()
+      .query(`SELECT TOP 1 c.*, t.name as targetName, u.fullName, u.userCode 
+              FROM CheckIns c 
+              JOIN Targets t ON c.targetId = t.id 
+              JOIN Users u ON c.userId = u.id 
+              ORDER BY c.id DESC`);
+    
+    const newCheckIn = checkInResult.recordset[0];
+    if (newCheckIn) {
+      broadcastEvent('checkin:new', newCheckIn);
+    }
+
+    const typeNorm = String(checkType || '').toLowerCase();
+    if (typeNorm === 'checkout') {
+      await pool.request()
+        .input('userId', sql.Int, req.user.id)
+        .query(`
+          ;WITH latest AS (
+            SELECT TOP 1 id FROM LocationTracking WHERE userId = @userId ORDER BY recordedAt DESC, id DESC
+          )
+          UPDATE LocationTracking SET isOnline = 0, recordedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id IN (SELECT id FROM latest)
+        `);
+      broadcastEvent('location:offline', { userId: req.user.id });
+    } else if (typeNorm === 'checkin' && lat != null && lng != null) {
+      await pool.request()
+        .input('userId', sql.Int, req.user.id)
+        .input('lat', sql.Decimal(10,7), lat)
+        .input('lng', sql.Decimal(10,7), lng)
+        .input('accuracy', sql.Decimal(8,2), null)
+        .query(`INSERT INTO LocationTracking (userId, latitude, longitude, accuracy, isOnline) VALUES (@userId, @lat, @lng, @accuracy, 1)`);
+      broadcastEvent('location:online', { userId: req.user.id, lat, lng });
+    }
+
     res.json({ message: 'Chấm công thành công' });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/checkin/today-status', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('userId', sql.Int, req.user.id)
+      .query(`
+        SELECT TOP 1 checkType, checkTime
+        FROM CheckIns
+        WHERE userId = @userId AND CAST(checkTime AS DATE) = CAST(SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') AS DATE)
+        ORDER BY checkTime DESC, id DESC
+      `);
+    const row = result.recordset[0];
+    if (!row) {
+      return res.json({ status: 'none', lastCheckType: null, lastCheckTime: null });
+    }
+    const t = String(row.checkType || '').toLowerCase();
+    const status = t === 'checkin' ? 'checkedin' : t === 'checkout' ? 'checkedout' : 'none';
+    res.json({
+      status,
+      lastCheckType: row.checkType,
+      lastCheckTime: row.checkTime,
+    });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -934,8 +866,39 @@ app.post('/api/checkin/sync', authMiddleware, async (req, res) => {
         .input('faceVerified', sql.Bit, 1)
         .input('isInside', sql.Bit, (item.distanceMeters || 0) <= 50 ? 1 : 0)
         .query(`INSERT INTO CheckIns (userId, targetId, shiftId, checkType, checkTime, latitude, longitude, distanceMeters, photoUri, faceVerified, isInsideGeofence, isOfflineSync, syncedAt)
-                VALUES (@userId, @targetId, @shiftId, @checkType, @checkTime, @lat, @lng, @distance, @photo, @faceVerified, @isInside, 1, GETDATE())`);
+                VALUES (@userId, @targetId, @shiftId, @checkType, @checkTime, @lat, @lng, @distance, @photo, @faceVerified, @isInside, 1, SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'))`);
     }
+
+    const lastRow = await pool.request()
+      .input('userId', sql.Int, req.user.id)
+      .query(`
+        SELECT TOP 1 checkType, latitude, longitude
+        FROM CheckIns
+        WHERE userId = @userId AND CAST(checkTime AS DATE) = CAST(SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') AS DATE)
+        ORDER BY checkTime DESC, id DESC
+      `);
+    const last = lastRow.recordset[0];
+    if (last) {
+      const t = String(last.checkType || '').toLowerCase();
+      if (t === 'checkout') {
+        await pool.request()
+          .input('userId', sql.Int, req.user.id)
+          .query(`
+            ;WITH latest AS (
+              SELECT TOP 1 id FROM LocationTracking WHERE userId = @userId ORDER BY recordedAt DESC, id DESC
+            )
+            UPDATE LocationTracking SET isOnline = 0, recordedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id IN (SELECT id FROM latest)
+          `);
+      } else if (t === 'checkin' && last.latitude != null && last.longitude != null) {
+        await pool.request()
+          .input('userId', sql.Int, req.user.id)
+          .input('lat', sql.Decimal(10,7), last.latitude)
+          .input('lng', sql.Decimal(10,7), last.longitude)
+          .input('accuracy', sql.Decimal(8,2), null)
+          .query(`INSERT INTO LocationTracking (userId, latitude, longitude, accuracy, isOnline) VALUES (@userId, @lat, @lng, @accuracy, 1)`);
+      }
+    }
+
     res.json({ message: `Đồng bộ ${items.length} bản ghi thành công` });
   } catch (e) {
     console.error(e);
@@ -987,12 +950,22 @@ app.post('/api/schedule/requests', authMiddleware, async (req, res) => {
         role = 'admin' OR (role = 'leader' AND (@team IS NULL OR team = @team))
       )`);
     for (const mgr of managersResult.recordset) {
-      await pool.request()
+      const notifInsert = await pool.request()
         .input('title', sql.NVarChar, `Yêu cầu mới: ${title}`)
         .input('msg', sql.NVarChar, `${currentUser?.fullName || currentUser?.userCode || 'Nhân viên'} đã gửi yêu cầu`)
         .input('type', sql.NVarChar, 'request')
         .input('userId', sql.Int, mgr.id)
-        .query(`INSERT INTO Notifications (title, message, type, userId, isRead) VALUES (@title, @msg, @type, @userId, 0)`);
+        .query(`INSERT INTO Notifications (title, message, type, userId, isRead) VALUES (@title, @msg, @type, @userId, 0);
+                SELECT SCOPE_IDENTITY() as id;`);
+      
+      const notifId = notifInsert.recordset[0]?.id;
+      const notifResult = await pool.request()
+        .input('notifId', sql.Int, notifId)
+        .query('SELECT * FROM Notifications WHERE id = @notifId');
+      
+      if (notifResult.recordset[0]) {
+        broadcastEvent('notification:new', notifResult.recordset[0]);
+      }
     }
     
     res.json({ message: 'Gửi yêu cầu thành công' });
@@ -1066,14 +1039,24 @@ app.patch('/api/schedule/requests/:id', authMiddleware, adminOrLeaderMiddleware,
       .input('id', sql.Int, req.params.id)
       .input('status', sql.NVarChar, status)
       .input('approvedBy', sql.Int, req.user.id)
-      .query(`UPDATE Requests SET status = @status, approvedBy = @approvedBy, approvedAt = GETDATE() WHERE id = @id`);
+      .query(`UPDATE Requests SET status = @status, approvedBy = @approvedBy, approvedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id = @id`);
 
-    await pool.request()
+    const notifInsert = await pool.request()
       .input('title', sql.NVarChar, status === 'approved' ? 'Yêu cầu đã được duyệt' : 'Yêu cầu bị từ chối')
       .input('msg', sql.NVarChar, `${row.title || 'Yêu cầu'} của bạn đã ${status === 'approved' ? 'được duyệt' : 'bị từ chối'}`)
       .input('type', sql.NVarChar, 'request')
       .input('userId', sql.Int, row.userId)
-      .query(`INSERT INTO Notifications (title, message, type, userId, isRead) VALUES (@title, @msg, @type, @userId, 0)`);
+      .query(`INSERT INTO Notifications (title, message, type, userId, isRead) VALUES (@title, @msg, @type, @userId, 0);
+              SELECT SCOPE_IDENTITY() as id;`);
+    
+    const notifId = notifInsert.recordset[0]?.id;
+    const notifResult = await pool.request()
+      .input('notifId', sql.Int, notifId)
+      .query('SELECT * FROM Notifications WHERE id = @notifId');
+    
+    if (notifResult.recordset[0]) {
+      broadcastEvent('notification:new', notifResult.recordset[0]);
+    }
 
     res.json({ message: 'Cập nhật yêu cầu thành công' });
   } catch (e) {
@@ -1364,7 +1347,7 @@ app.get('/api/location/employees', authMiddleware, adminOrLeaderMiddleware, asyn
           CASE 
             WHEN l.recordedAt IS NULL THEN CAST(0 AS BIT)
             WHEN l.isOnline = 0 THEN CAST(0 AS BIT)
-            WHEN DATEDIFF(SECOND, l.recordedAt, GETDATE()) <= @onlineSec THEN CAST(1 AS BIT)
+            WHEN DATEDIFF(SECOND, l.recordedAt, SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00')) <= @onlineSec THEN CAST(1 AS BIT)
             ELSE CAST(0 AS BIT)
           END AS isOnline,
           t.name AS targetName
@@ -1375,7 +1358,7 @@ app.get('/api/location/employees', authMiddleware, adminOrLeaderMiddleware, asyn
           WHERE userId = u.id
           ORDER BY recordedAt DESC, id DESC
         ) l
-        LEFT JOIN Shifts s ON u.id = s.userId AND s.shiftDate = CAST(GETDATE() AS DATE)
+        LEFT JOIN Shifts s ON u.id = s.userId AND s.shiftDate = CAST(SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') AS DATE)
         LEFT JOIN Targets t ON s.targetId = t.id
         WHERE u.isActive = 1 AND u.role <> 'admin' AND u.status = 'approved'
         ORDER BY u.createdAt DESC
@@ -1417,7 +1400,7 @@ app.post('/api/location/offline', authMiddleware, async (req, res) => {
           ORDER BY recordedAt DESC, id DESC
         )
         UPDATE LocationTracking
-        SET isOnline = 0, recordedAt = GETDATE()
+        SET isOnline = 0, recordedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00')
         WHERE id IN (SELECT id FROM latest)
       `);
     res.json({ message: 'OK' });
@@ -1472,7 +1455,7 @@ app.post('/api/admin/pending-registrations/:id/approve', authMiddleware, adminMi
     
     if (checkUserResult.recordset.length > 0) {
       await pool.request().input('id', sql.Int, req.params.id).input('adminId', sql.Int, req.user.id)
-        .query("UPDATE PendingRegistrations SET status = 'rejected', rejectionReason = 'CCCD đã được đăng ký', reviewedBy = @adminId, reviewedAt = GETDATE() WHERE id = @id");
+        .query(`UPDATE PendingRegistrations SET status = 'rejected', rejectionReason = 'CCCD đã được đăng ký', reviewedBy = @adminId, reviewedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id = @id`);
       return res.status(400).json({ error: 'Số CCCD đã được đăng ký trước đó' });
     }
     
@@ -1515,7 +1498,7 @@ app.post('/api/admin/pending-registrations/:id/approve', authMiddleware, adminMi
     }
     
     await pool.request().input('id', sql.Int, req.params.id).input('adminId', sql.Int, req.user.id)
-      .query("UPDATE PendingRegistrations SET status = 'approved', reviewedBy = @adminId, reviewedAt = GETDATE() WHERE id = @id");
+      .query(`UPDATE PendingRegistrations SET status = 'approved', reviewedBy = @adminId, reviewedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id = @id`);
     
     res.json({ message: 'Duyệt tài khoản thành công' });
   } catch (e) {
@@ -1533,7 +1516,7 @@ app.post('/api/admin/pending-registrations/:id/reject', authMiddleware, adminMid
     const { reason } = req.body;
     const pool = await getPool();
     await pool.request().input('id', sql.Int, req.params.id).input('adminId', sql.Int, req.user.id).input('reason', sql.NVarChar, reason)
-      .query("UPDATE PendingRegistrations SET status = 'rejected', reviewedBy = @adminId, reviewedAt = GETDATE(), rejectionReason = @reason WHERE id = @id");
+      .query(`UPDATE PendingRegistrations SET status = 'rejected', reviewedBy = @adminId, reviewedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'), rejectionReason = @reason WHERE id = @id`);
     res.json({ message: 'Từ chối tài khoản' });
   } catch (e) {
     console.error(e);
@@ -1574,6 +1557,209 @@ app.get('/api/admin/payroll', authMiddleware, adminMiddleware, async (req, res) 
         ORDER BY p.totalSalary DESC
       `);
     res.json(result.recordset);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/admin/payroll/export', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const { monthYear } = req.query;
+    const pool = await getPool();
+    const result = await pool.request().input('my', sql.NVarChar, monthYear)
+      .query(`
+        SELECT 
+          u.userCode AS "Mã nhân viên",
+          u.fullName AS "Họ và tên",
+          p.totalHours AS "Tổng giờ làm",
+          p.normalHours AS "Giờ thường",
+          p.otHours AS "Giờ OT",
+          p.nightHours AS "Giờ đêm",
+          p.lateMinutes AS "Đi muộn (phút)",
+          p.earlyMinutes AS "Về sớm (phút)",
+          p.baseSalary AS "Lương cơ bản",
+          p.otSalary AS "Lương OT",
+          p.nightSalary AS "Lương đêm",
+          p.allowance AS "Phụ cấp",
+          p.penalty AS "Khấu trừ",
+          p.totalSalary AS "Tổng lương",
+          p.status AS "Trạng thái"
+        FROM Payroll p
+        JOIN Users u ON p.userId = u.id
+        WHERE p.monthYear = @my
+        ORDER BY u.fullName
+      `);
+
+    const XLSX = require('xlsx');
+    const worksheet = XLSX.utils.json_to_sheet(result.recordset);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, `BangLuong_${monthYear.replace('/', '_')}`);
+
+    const wscols = [
+      { wch: 15 }, { wch: 25 }, { wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 10 },
+      { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 12 },
+      { wch: 12 }, { wch: 15 }, { wch: 12 }
+    ];
+    worksheet['!cols'] = wscols;
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="BangLuong_${monthYear.replace('/', '_')}.xlsx"`);
+    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+    res.send(buffer);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/admin/payroll/:payrollId/export', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const { payrollId } = req.params;
+    const pool = await getPool();
+
+    const payrollResult = await pool.request()
+      .input('payrollId', sql.Int, payrollId)
+      .query(`
+        SELECT 
+          p.*,
+          u.userCode,
+          u.fullName,
+          u.phone,
+          u.title,
+          u.team
+        FROM Payroll p
+        JOIN Users u ON p.userId = u.id
+        WHERE p.id = @payrollId
+      `);
+
+    if (!payrollResult.recordset[0]) {
+      return res.status(404).json({ error: 'Không tìm thấy bảng lương' });
+    }
+
+    const payroll = payrollResult.recordset[0];
+    const { monthYear, userId } = payroll;
+    const [month, year] = monthYear.split('/');
+
+    const shiftsResult = await pool.request()
+      .input('userId', sql.Int, userId)
+      .input('month', sql.Int, parseInt(month, 10))
+      .input('year', sql.Int, parseInt(year, 10))
+      .query(`
+        SELECT 
+          s.shiftCode,
+          s.name AS shiftName,
+          s.shiftDate,
+          s.startTime,
+          s.endTime,
+          t.name AS targetName,
+          s.status AS shiftStatus
+        FROM Shifts s
+        LEFT JOIN Targets t ON s.targetId = t.id
+        WHERE s.userId = @userId 
+          AND MONTH(s.shiftDate) = @month 
+          AND YEAR(s.shiftDate) = @year
+        ORDER BY s.shiftDate
+      `);
+
+    const checkinsResult = await pool.request()
+      .input('userId', sql.Int, userId)
+      .input('month', sql.Int, parseInt(month, 10))
+      .input('year', sql.Int, parseInt(year, 10))
+      .query(`
+        SELECT 
+          c.checkType,
+          c.checkTime,
+          t.name AS targetName,
+          c.distanceMeters,
+          c.faceVerified
+        FROM CheckIns c
+        LEFT JOIN Targets t ON c.targetId = t.id
+        WHERE c.userId = @userId 
+          AND MONTH(c.checkTime) = @month 
+          AND YEAR(c.checkTime) = @year
+        ORDER BY c.checkTime
+      `);
+
+    const payrollData = [
+      { "Thông tin": "Mã nhân viên", "Giá trị": payroll.userCode },
+      { "Thông tin": "Họ và tên", "Giá trị": payroll.fullName },
+      { "Thông tin": "Số điện thoại", "Giá trị": payroll.phone },
+      { "Thông tin": "Chức danh", "Giá trị": payroll.title || "" },
+      { "Thông tin": "Đội", "Giá trị": payroll.team || "" },
+      { "Thông tin": "Tháng/Năm", "Giá trị": monthYear },
+      { "Thông tin": "", "Giá trị": "" },
+      { "Thông tin": "Tổng giờ làm", "Giá trị": payroll.totalHours },
+      { "Thông tin": "Giờ thường", "Giá trị": payroll.normalHours },
+      { "Thông tin": "Giờ OT", "Giá trị": payroll.otHours },
+      { "Thông tin": "Giờ đêm", "Giá trị": payroll.nightHours },
+      { "Thông tin": "Đi muộn (phút)", "Giá trị": payroll.lateMinutes },
+      { "Thông tin": "Về sớm (phút)", "Giá trị": payroll.earlyMinutes },
+      { "Thông tin": "", "Giá trị": "" },
+      { "Thông tin": "Lương cơ bản", "Giá trị": payroll.baseSalary },
+      { "Thông tin": "Lương OT", "Giá trị": payroll.otSalary },
+      { "Thông tin": "Lương đêm", "Giá trị": payroll.nightSalary },
+      { "Thông tin": "Phụ cấp", "Giá trị": payroll.allowance },
+      { "Thông tin": "Khấu trừ", "Giá trị": payroll.penalty },
+      { "Thông tin": "Tổng lương", "Giá trị": payroll.totalSalary },
+      { "Thông tin": "Trạng thái", "Giá trị": payroll.status === 'paid' ? 'Đã trả lương' : 'Chưa trả lương' },
+    ];
+
+    const shiftsData = shiftsResult.recordset.map(s => ({
+      "Mã ca": s.shiftCode,
+      "Tên ca": s.shiftName,
+      "Ngày": s.shiftDate,
+      "Giờ bắt đầu": s.startTime,
+      "Giờ kết thúc": s.endTime,
+      "Địa điểm": s.targetName || "",
+      "Trạng thái": s.shiftStatus
+    }));
+
+    const checkinsData = checkinsResult.recordset.map(c => ({
+      "Loại": c.checkType === 'checkin' ? 'Vào ca' : 'Ra ca',
+      "Thời gian": c.checkTime,
+      "Địa điểm": c.targetName || "",
+      "Khoảng cách (m)": c.distanceMeters,
+      "Xác thực khuôn mặt": c.faceVerified ? 'Đã xác thực' : 'Chưa xác thực'
+    }));
+
+    const XLSX = require('xlsx');
+    const workbook = XLSX.utils.book_new();
+
+    const ws1 = XLSX.utils.json_to_sheet(payrollData);
+    XLSX.utils.book_append_sheet(workbook, ws1, "Thông tin lương");
+
+    const ws2 = XLSX.utils.json_to_sheet(shiftsData);
+    XLSX.utils.book_append_sheet(workbook, ws2, "Ca làm");
+
+    const ws3 = XLSX.utils.json_to_sheet(checkinsData);
+    XLSX.utils.book_append_sheet(workbook, ws3, "Chấm công");
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="BangLuong_${payroll.userCode}_${monthYear.replace('/', '_')}.xlsx"`);
+    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+    res.send(buffer);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/admin/payroll/:payrollId/status', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const { payrollId } = req.params;
+    const { status } = req.body;
+    if (!status || !['paid', 'unpaid'].includes(status)) {
+      return res.status(400).json({ error: 'Trạng thái không hợp lệ' });
+    }
+    
+    const pool = await getPool();
+    await pool.request()
+      .input('payrollId', sql.Int, payrollId)
+      .input('status', sql.NVarChar, status)
+      .query('UPDATE Payroll SET status = @status WHERE id = @payrollId');
+    
+    res.json({ message: 'Cập nhật trạng thái thành công' });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -1670,7 +1856,7 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
     const startDate = `${my.year}-${String(my.month).padStart(2, '0')}-01`;
     const endDate = `${nextMonth.year}-${String(nextMonth.month).padStart(2, '0')}-01`;
 
-    const users = await pool.request().query("SELECT id, allowanceCoefficient FROM Users WHERE role = 'employee' AND status = 'approved' AND isActive = 1");
+    const users = await pool.request().query("SELECT id, allowanceCoefficient FROM Users WHERE (role = 'employee' OR role = 'leader') AND status = 'approved' AND isActive = 1");
 
     for (const u of users.recordset) {
       const userId = u.id;
@@ -2093,8 +2279,8 @@ app.post('/api/admin/inventory/:id/assign', authMiddleware, adminMiddleware, asy
         return res.status(400).json({ error: 'Không thể giao thiết bị cho admin' });
       }
 
-      await r.query("UPDATE EquipmentAssignments SET status = 'inactive', returnedAt = GETDATE() WHERE equipmentId = @equipmentId AND status = 'active'");
-      await r.query("INSERT INTO EquipmentAssignments (equipmentId, userId, assignedAt, status) VALUES (@equipmentId, @userId, GETDATE(), 'active')");
+      await r.query(`UPDATE EquipmentAssignments SET status = 'inactive', returnedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE equipmentId = @equipmentId AND status = 'active'`);
+      await r.query(`INSERT INTO EquipmentAssignments (equipmentId, userId, assignedAt, status) VALUES (@equipmentId, @userId, SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'), 'active')`);
       await r.query("UPDATE Equipment SET status = 'assigned' WHERE id = @equipmentId");
 
       r.input('msg', sql.NVarChar, `${equip.name}`);
@@ -2137,7 +2323,7 @@ app.post('/api/admin/inventory/:id/return', authMiddleware, adminMiddleware, asy
       const activeRes = await r.query("SELECT TOP 1 userId FROM EquipmentAssignments WHERE equipmentId = @equipmentId AND status = 'active' ORDER BY assignedAt DESC");
       const assignedUserId = activeRes.recordset[0]?.userId || null;
 
-      await r.query("UPDATE EquipmentAssignments SET status = 'inactive', returnedAt = GETDATE() WHERE equipmentId = @equipmentId AND status = 'active'");
+      await r.query("UPDATE EquipmentAssignments SET status = 'inactive', returnedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE equipmentId = @equipmentId AND status = 'active'");
       await r.query("UPDATE Equipment SET status = 'available' WHERE id = @equipmentId");
 
       if (assignedUserId) {
@@ -2168,7 +2354,7 @@ app.get('/api/admin/dashboard', authMiddleware, adminMiddleware, async (req, res
     const pool = await getPool();
     const users = await pool.request().query("SELECT COUNT(*) as total FROM Users WHERE role = 'employee'");
     const targets = await pool.request().query("SELECT COUNT(*) as total FROM Targets WHERE status = 'active'");
-    const checkinsToday = await pool.request().query("SELECT COUNT(*) as total FROM CheckIns WHERE CAST(checkTime AS DATE) = CAST(GETDATE() AS DATE)");
+    const checkinsToday = await pool.request().query("SELECT COUNT(*) as total FROM CheckIns WHERE CAST(checkTime AS DATE) = CAST(SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') AS DATE)");
     const pendingReqs = await pool.request().query("SELECT COUNT(*) as total FROM PendingRegistrations WHERE status = 'pending'");
     res.json({
       totalEmployees: users.recordset[0].total,
@@ -2211,7 +2397,7 @@ app.post('/api/admin/equipment-reports/:id/approve', authMiddleware, adminMiddle
     await pool.request()
       .input('id', sql.Int, req.params.id)
       .input('adminId', sql.Int, req.user.id)
-      .query(`UPDATE EquipmentReport SET status = 'approved', reviewedBy = @adminId, reviewedAt = GETDATE() WHERE id = @id`);
+      .query(`UPDATE EquipmentReport SET status = 'approved', reviewedBy = @adminId, reviewedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id = @id`);
 
     // Gửi notification cho nhân viên
     if (report?.userId) {
@@ -2243,7 +2429,7 @@ app.post('/api/admin/equipment-reports/:id/reject', authMiddleware, adminMiddlew
     await pool.request()
       .input('id', sql.Int, req.params.id)
       .input('adminId', sql.Int, req.user.id)
-      .query(`UPDATE EquipmentReport SET status = 'rejected', reviewedBy = @adminId, reviewedAt = GETDATE() WHERE id = @id`);
+      .query(`UPDATE EquipmentReport SET status = 'rejected', reviewedBy = @adminId, reviewedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id = @id`);
 
     // Gửi notification cho nhân viên
     if (report?.userId) {
@@ -2483,13 +2669,32 @@ app.post('/api/admin/shifts', authMiddleware, adminOrLeaderMiddleware, async (re
       .query(`INSERT INTO Shifts (shiftCode, name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, status)
                VALUES (@code, @name, CAST(@startTime AS TIME), CAST(@endTime AS TIME), @isNight, @isOT, @targetId, @userId, @shiftDate, @status)`);
     
+    // Get the full shift data to broadcast
+    const shiftResult = await pool.request()
+      .input('code', sql.NVarChar, shiftCode)
+      .query(`SELECT s.*, u.fullName, u.userCode, t.name as targetName 
+              FROM Shifts s 
+              LEFT JOIN Users u ON s.userId = u.id 
+              LEFT JOIN Targets t ON s.targetId = t.id 
+              WHERE s.shiftCode = @code`);
+    const newShift = shiftResult.recordset[0];
+    if (newShift) {
+      broadcastEvent('shift:created', newShift);
+    }
+    
     if (userId) {
-      await pool.request()
+      const notifInsert = await pool.request()
         .input('title', sql.NVarChar, 'Ca làm mới')
         .input('msg', sql.NVarChar, `Bạn được phân ca ${name} vào ngày ${shiftDate}`)
         .input('type', sql.NVarChar, 'shift')
         .input('userId', sql.Int, userId)
-        .query(`INSERT INTO Notifications (title, message, type, userId) VALUES (@title, @msg, @type, @userId)`);
+        .query(`INSERT INTO Notifications (title, message, type, userId, isRead) VALUES (@title, @msg, @type, @userId, 0);
+                SELECT SCOPE_IDENTITY() as id;`);
+      const notifId = notifInsert.recordset[0]?.id;
+      const notifResult = await pool.request().input('notifId', sql.Int, notifId).query('SELECT * FROM Notifications WHERE id = @notifId');
+      if (notifResult.recordset[0]) {
+        broadcastEvent('notification:new', notifResult.recordset[0]);
+      }
     }
     
     res.json({ message: 'Tạo ca làm thành công' });
@@ -2538,6 +2743,20 @@ app.put('/api/admin/shifts/:id', authMiddleware, adminOrLeaderMiddleware, async 
                    shiftDate = ISNULL(@shiftDate, shiftDate), 
                    status = ISNULL(@status, status)
                WHERE id = @id`);
+    
+    // Get updated shift and broadcast
+    const updatedShiftResult = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query(`SELECT s.*, u.fullName, u.userCode, t.name as targetName 
+              FROM Shifts s 
+              LEFT JOIN Users u ON s.userId = u.id 
+              LEFT JOIN Targets t ON s.targetId = t.id 
+              WHERE s.id = @id`);
+    const updatedShift = updatedShiftResult.recordset[0];
+    if (updatedShift) {
+      broadcastEvent('shift:updated', updatedShift);
+    }
+    
     res.json({ message: 'Cập nhật ca làm thành công' });
   } catch (e) {
     console.error(e);
@@ -2547,8 +2766,10 @@ app.put('/api/admin/shifts/:id', authMiddleware, adminOrLeaderMiddleware, async 
 
 app.delete('/api/admin/shifts/:id', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
   try {
+    const shiftId = parseInt(req.params.id, 10);
     const pool = await getPool();
-    await pool.request().input('id', sql.Int, req.params.id).query('DELETE FROM Shifts WHERE id = @id');
+    await pool.request().input('id', sql.Int, shiftId).query('DELETE FROM Shifts WHERE id = @id');
+    broadcastEvent('shift:deleted', { id: shiftId });
     res.json({ message: 'Xóa ca làm thành công' });
   } catch (e) {
     console.error(e);
@@ -2606,6 +2827,24 @@ app.post('/api/targets', authMiddleware, adminMiddleware, async (req, res) => {
       .query(`INSERT INTO Targets (targetCode, name, address, latitude, longitude, radiusMeters, ratePerHour, status)
                VALUES (@code, @name, @address, @lat, @lng, @radius, @rate, 'active')`);
     
+    // Get the new target and broadcast
+    const targetResult = await pool.request()
+      .input('code', sql.NVarChar, targetCode)
+      .query('SELECT * FROM Targets WHERE targetCode = @code');
+    const newTarget = targetResult.recordset[0];
+    if (newTarget) {
+      broadcastEvent('target:created', {
+        id: newTarget.id,
+        targetCode: newTarget.targetCode,
+        name: newTarget.name,
+        address: newTarget.address || `${newTarget.latitude}, ${newTarget.longitude}`,
+        lat: parseFloat(newTarget.latitude),
+        lng: parseFloat(newTarget.longitude),
+        radius: newTarget.radiusMeters || 50,
+        ratePerHour: parseFloat(newTarget.ratePerHour),
+      });
+    }
+    
     console.log("✅ Insert target thành công!");
     res.json({ message: 'Tạo mục tiêu thành công', targetCode });
   } catch (e) {
@@ -2649,6 +2888,22 @@ app.put('/api/targets/:id', authMiddleware, adminMiddleware, async (req, res) =>
                    ratePerHour = ISNULL(@rate, ratePerHour)
                WHERE id = @id`);
     
+    // Get updated target and broadcast
+    const updatedTargetResult = await pool.request().input('id', sql.Int, targetId).query('SELECT * FROM Targets WHERE id = @id');
+    const updatedTarget = updatedTargetResult.recordset[0];
+    if (updatedTarget) {
+      broadcastEvent('target:updated', {
+        id: updatedTarget.id,
+        targetCode: updatedTarget.targetCode,
+        name: updatedTarget.name,
+        address: updatedTarget.address || `${updatedTarget.latitude}, ${updatedTarget.longitude}`,
+        lat: parseFloat(updatedTarget.latitude),
+        lng: parseFloat(updatedTarget.longitude),
+        radius: updatedTarget.radiusMeters || 50,
+        ratePerHour: parseFloat(updatedTarget.ratePerHour),
+      });
+    }
+    
     res.json({ message: 'Cập nhật mục tiêu thành công' });
   } catch (e) {
     console.error(e);
@@ -2676,6 +2931,8 @@ app.delete('/api/targets/:id', authMiddleware, adminMiddleware, async (req, res)
     await pool.request().input('targetId', sql.Int, targetId).query('DELETE FROM Shifts WHERE targetId = @targetId');
     await pool.request().input('targetId', sql.Int, targetId).query('DELETE FROM CheckIns WHERE targetId = @targetId');
     await pool.request().input('id', sql.Int, targetId).query('DELETE FROM Targets WHERE id = @id');
+    
+    broadcastEvent('target:deleted', { id: targetId });
     
     res.json({ message: 'Xóa mục tiêu thành công', deleted: true });
   } catch (e) {
@@ -2751,7 +3008,7 @@ app.post('/api/assignments', authMiddleware, adminOrLeaderMiddleware, async (req
     
     await pool.request()
       .input('userId', sql.Int, userId)
-      .query("UPDATE TargetAssignments SET status = 'inactive', revokedAt = GETDATE() WHERE userId = @userId AND status = 'active'");
+      .query(`UPDATE TargetAssignments SET status = 'inactive', revokedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE userId = @userId AND status = 'active'`);
     
     await pool.request()
       .input('userId', sql.Int, userId)
@@ -2785,7 +3042,7 @@ app.post('/api/assignments/:userId/revoke', authMiddleware, adminOrLeaderMiddlew
     const pool = await getPool();
     await pool.request()
       .input('userId', sql.Int, req.params.userId)
-      .query("UPDATE TargetAssignments SET status = 'inactive', revokedAt = GETDATE() WHERE userId = @userId AND status = 'active'");
+      .query(`UPDATE TargetAssignments SET status = 'inactive', revokedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE userId = @userId AND status = 'active'`);
     res.json({ message: 'Hủy điều động thành công' });
   } catch (e) {
     console.error(e);
@@ -2793,8 +3050,31 @@ app.post('/api/assignments/:userId/revoke', authMiddleware, adminOrLeaderMiddlew
   }
 });
 
-app.listen(PORT, '0.0.0.0', () => {
+const server = http.createServer(app);
+
+const io = new Server(server, {
+  cors: {
+    origin: "*",
+    methods: ["GET", "POST"]
+  }
+});
+
+io.on('connection', (socket) => {
+  console.log('A user connected:', socket.id);
+  
+  socket.on('disconnect', () => {
+    console.log('User disconnected:', socket.id);
+  });
+});
+
+// Function to broadcast real-time events
+function broadcastEvent(eventName, data) {
+  io.emit(eventName, data);
+}
+
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`BaoVe360 Backend running on port ${PORT}`);
   console.log(`API Base: http://localhost:${PORT}/api`);
+  console.log(`Socket.IO server running`);
   console.log(`Để kết nối từ điện thoại, dùng IP máy tính của bạn!`);
 });

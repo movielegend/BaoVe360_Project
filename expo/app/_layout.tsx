@@ -1,43 +1,89 @@
-import { AuthProvider } from "@/providers/AuthProvider";
+import { AuthProvider, useAuth } from "@/providers/AuthProvider";
 import { SharedDataProvider } from "@/providers/SharedDataProvider";
 import { NotificationProvider } from "@/providers/NotificationProvider";
+import { SocketProvider } from "@/providers/SocketProvider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Stack } from "expo-router";
+import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import React, { useEffect } from "react";
+import { View, ActivityIndicator, StyleSheet } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { StyleSheet } from "react-native";
+import Colors from "@/constants/colors";
 
 SplashScreen.preventAutoHideAsync();
 
 const queryClient = new QueryClient();
 
-function RootLayoutNav() {
+function AuthFlowWrapper() {
+  const { isLoading, isAuthenticated } = useAuth();
+  const router = useRouter();
+  const segments = useSegments();
+
+  useEffect(() => {
+    if (isLoading) return;
+
+    const inAuthGroup = segments[0] === "login" || segments[0] === "register" || segments[0] === "forgot-password";
+    const inTabsGroup = segments[0] === "(tabs)";
+    const inAdminGroup = segments[0]?.startsWith("admin-");
+    const inNotificationsGroup = segments[0] === "notifications";
+
+    if (!isAuthenticated && !inAuthGroup) {
+      router.replace("/login");
+    } else if (isAuthenticated && !inTabsGroup && !inAdminGroup && !inNotificationsGroup) {
+      router.replace("/(tabs)");
+    }
+  }, [isLoading, isAuthenticated, segments]);
+
+  useEffect(() => {
+    if (!isLoading) {
+      SplashScreen.hideAsync();
+    }
+  }, [isLoading]);
+
+  if (isLoading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color={Colors.secondary} />
+      </View>
+    );
+  }
+
   return (
     <Stack screenOptions={{ headerBackTitle: "Quay lại" }}>
       <Stack.Screen name="login" options={{ headerShown: false }} />
+      <Stack.Screen name="register" options={{ headerShown: false }} />
+      <Stack.Screen name="forgot-password" options={{ headerShown: false }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="notifications" options={{ headerShown: false }} />
+      <Stack.Screen name="admin-map" options={{ headerShown: false }} />
+      <Stack.Screen name="admin-users" options={{ headerShown: false }} />
+      <Stack.Screen name="admin-shifts" options={{ headerShown: false }} />
+      <Stack.Screen name="admin-targets" options={{ headerShown: false }} />
+      <Stack.Screen name="admin-payroll" options={{ headerShown: false }} />
+      <Stack.Screen name="admin-inventory" options={{ headerShown: false }} />
+      <Stack.Screen name="admin-equipment-reports" options={{ headerShown: false }} />
+      <Stack.Screen name="admin-pending-registrations" options={{ headerShown: false }} />
+      <Stack.Screen name="admin-notifications" options={{ headerShown: false }} />
+      <Stack.Screen name="admin-timesheet" options={{ headerShown: false }} />
+      <Stack.Screen name="admin-checkin-history" options={{ headerShown: false }} />
     </Stack>
   );
 }
 
 export default function RootLayout() {
-  useEffect(() => {
-    SplashScreen.hideAsync();
-  }, []);
-
   return (
     <QueryClientProvider client={queryClient}>
       <SharedDataProvider>
         <AuthProvider>
-          <NotificationProvider>
-            <GestureHandlerRootView style={styles.gesture}>
-              <StatusBar style="light" />
-              <RootLayoutNav />
-            </GestureHandlerRootView>
-          </NotificationProvider>
+          <SocketProvider>
+            <NotificationProvider>
+              <GestureHandlerRootView style={styles.gesture}>
+                <StatusBar style="light" />
+                <AuthFlowWrapper />
+              </GestureHandlerRootView>
+            </NotificationProvider>
+          </SocketProvider>
         </AuthProvider>
       </SharedDataProvider>
     </QueryClientProvider>
@@ -47,5 +93,11 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   gesture: {
     flex: 1,
+  },
+  loadingContainer: {
+    flex: 1,
+    backgroundColor: Colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

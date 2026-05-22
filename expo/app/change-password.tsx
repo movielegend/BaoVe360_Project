@@ -55,8 +55,15 @@ export default function ChangePasswordScreen() {
   };
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+    <KeyboardAvoidingView 
+      behavior={Platform.OS === "ios" ? "padding" : "height"} 
+      style={styles.container}
+    >
+      <ScrollView 
+        contentContainerStyle={styles.scroll} 
+        keyboardShouldPersistTaps="handled"
+        bounces={false}
+      >
         <TouchableOpacity style={styles.backLink} onPress={() => router.back()}>
           <ChevronLeft size={20} color={Colors.secondary} />
           <Text style={styles.backLinkText}>Quay lại</Text>

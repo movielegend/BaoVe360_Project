@@ -14,6 +14,7 @@ import {
   Modal,
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
 } from "react-native";
 import {
   ChevronLeft,
@@ -290,7 +291,7 @@ export default function AdminUsersScreen() {
                   }}
                 >
                   <ClipboardList size={14} color={Colors.text} />
-                  <Text style={styles.actionText}>Bảng chấm công</Text>
+                  <Text style={styles.actionText}>Bảng công</Text>
                 </TouchableOpacity>
                 {isAdmin && (
                   <>
@@ -368,59 +369,65 @@ export default function AdminUsersScreen() {
 
       <Modal visible={creating} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>{editing ? "Chỉnh sửa" : "Thêm"} nhân sự</Text>
-              <TouchableOpacity onPress={() => { setCreating(false); setEditing(null); }}><X size={22} color={Colors.text} /></TouchableOpacity>
-            </View>
-            <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
-              <Field label="Họ và tên" value={form.fullName || ""} onChange={(v) => setForm({ ...form, fullName: v })} />
-              <Field label="Số điện thoại" value={form.phone || ""} onChange={(v) => setForm({ ...form, phone: v })} keyboard="phone-pad" />
-              <Field label="Email (OTP quên MK)" value={form.email || ""} onChange={(v) => setForm({ ...form, email: v })} keyboard="email-address" autoCapitalize="none" />
-              <Field label="CCCD" value={form.idCard || ""} onChange={(v) => setForm({ ...form, idCard: v })} keyboard="number-pad" />
-              <Field label="Chức danh" value={form.title || ""} onChange={(v) => setForm({ ...form, title: v })} />
-              <Field label="Đội" value={form.team || ""} onChange={(v) => setForm({ ...form, team: v })} />
-              <Field label="Ngày vào làm (YYYY-MM-DD)" value={form.joinDate?.split('T')[0] || form.joinDate || ""} onChange={(v) => setForm({ ...form, joinDate: v })} />
-
-              <Text style={styles.fieldLabel}>Chức vụ</Text>
-              <View style={styles.toggleRow}>
-                {(["employee", "leader"] as const).map((r) => (
-                  <TouchableOpacity key={r} style={[styles.toggleBtn, form.role === r && styles.toggleBtnActive]} onPress={() => setForm({ ...form, role: r, title: r === "leader" ? "Đội trưởng" : "Nhân viên bảo vệ" })}>
-                    <Text style={[styles.toggleText, form.role === r && styles.toggleTextActive]}>{r === "leader" ? "Đội trưởng" : "Nhân viên"}</Text>
-                  </TouchableOpacity>
-                ))}
+          <KeyboardAvoidingView 
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+            
+            keyboardVerticalOffset={Platform.OS === "ios" ? 60 : 20}
+          >
+            <View style={styles.modalCard}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>{editing ? "Chỉnh sửa" : "Thêm"} nhân sự</Text>
+                <TouchableOpacity onPress={() => { setCreating(false); setEditing(null); }}><X  color={Colors.text} /></TouchableOpacity>
               </View>
-              
-              {isAdmin && form.role === "employee" && (
-                <View style={{ gap: 4 }}>
-                  <Text style={styles.fieldLabel}>Đội trưởng quản lý</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.leaderList}>
-                    <TouchableOpacity
-                      style={[styles.leaderBtn, !form.leaderId && styles.leaderBtnActive]}
-                      onPress={() => setForm({ ...form, leaderId: null })}
-                    >
-                      <Text style={[styles.leaderBtnText, !form.leaderId && styles.leaderBtnTextActive]}>Không</Text>
-                    </TouchableOpacity>
-                    {leaders.map((leader) => (
-                      <TouchableOpacity
-                        key={leader.id}
-                        style={[styles.leaderBtn, form.leaderId === leader.id && styles.leaderBtnActive]}
-                        onPress={() => setForm({ ...form, leaderId: leader.id })}
-                      >
-                        <Text style={[styles.leaderBtnText, form.leaderId === leader.id && styles.leaderBtnTextActive]}>
-                          {leader.fullName}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
-                </View>
-              )}
+              <ScrollView contentContainerStyle={{ padding: 16, gap: 8, paddingBottom: 40 }}>
+                <Field label="Họ và tên" value={form.fullName || ""} onChange={(v) => setForm({ ...form, fullName: v })} />
+                <Field label="Số điện thoại" value={form.phone || ""} onChange={(v) => setForm({ ...form, phone: v })} keyboard="phone-pad" />
+                <Field label="Email" value={form.email || ""} onChange={(v) => setForm({ ...form, email: v })} keyboard="email-address" autoCapitalize="none" />
+                <Field label="CCCD" value={form.idCard || ""} onChange={(v) => setForm({ ...form, idCard: v })} keyboard="number-pad" />
+                <Field label="Chức danh" value={form.title || ""} onChange={(v) => setForm({ ...form, title: v })} />
+                <Field label="Đội" value={form.team || ""} onChange={(v) => setForm({ ...form, team: v })} />
+                <Field label="Ngày vào làm (YYYY-MM-DD)" value={form.joinDate?.split('T')[0] || form.joinDate || ""} onChange={(v) => setForm({ ...form, joinDate: v })} />
 
-              <TouchableOpacity style={styles.saveBtn} onPress={handleSave} disabled={isSaving}>
-                {isSaving ? <ActivityIndicator color="#fff" /> : <><Save size={16} color="#fff" /><Text style={styles.saveText}>Lưu</Text></>}
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
+                <Text style={styles.fieldLabel}>Chức vụ</Text>
+                <View style={styles.toggleRow}>
+                  {(["employee", "leader"] as const).map((r) => (
+                    <TouchableOpacity key={r} style={[styles.toggleBtn, form.role === r && styles.toggleBtnActive]} onPress={() => setForm({ ...form, role: r, title: r === "leader" ? "Đội trưởng" : "Nhân viên bảo vệ" })}>
+                      <Text style={[styles.toggleText, form.role === r && styles.toggleTextActive]}>{r === "leader" ? "Đội trưởng" : "Nhân viên"}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                
+                {isAdmin && form.role === "employee" && (
+                  <View style={{ gap: 4 }}>
+                    <Text style={styles.fieldLabel}>Đội trưởng quản lý</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.leaderList}>
+                      <TouchableOpacity
+                        style={[styles.leaderBtn, !form.leaderId && styles.leaderBtnActive]}
+                        onPress={() => setForm({ ...form, leaderId: null })}
+                      >
+                        <Text style={[styles.leaderBtnText, !form.leaderId && styles.leaderBtnTextActive]}>Không</Text>
+                      </TouchableOpacity>
+                      {leaders.map((leader) => (
+                        <TouchableOpacity
+                          key={leader.id}
+                          style={[styles.leaderBtn, form.leaderId === leader.id && styles.leaderBtnActive]}
+                          onPress={() => setForm({ ...form, leaderId: leader.id })}
+                        >
+                          <Text style={[styles.leaderBtnText, form.leaderId === leader.id && styles.leaderBtnTextActive]}>
+                            {leader.fullName}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                  </View>
+                )}
+
+                <TouchableOpacity style={styles.saveBtn} onPress={handleSave} disabled={isSaving}>
+                  {isSaving ? <ActivityIndicator color="#fff" /> : <><Save size={16} color="#fff" /><Text style={styles.saveText}>Lưu</Text></>}
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
+          </KeyboardAvoidingView>
         </View>
       </Modal>
     </View>
@@ -500,7 +507,8 @@ const styles = StyleSheet.create({
   actionBtnDisabled: { opacity: 0.5 },
   actionText: { color: Colors.text, fontSize: 12, fontWeight: "700" as const },
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" },
-  modalCard: { backgroundColor: Colors.primary, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "92%" },
+  keyboardAvoidingView: { flex: 1 },
+  modalCard: { backgroundColor: Colors.primary, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "96%" },
   modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderBottomWidth: 1, borderBottomColor: Colors.border },
   modalTitle: { fontSize: 16, fontWeight: "800" as const, color: Colors.text },
   fieldLabel: { fontSize: 12, color: Colors.textMuted, marginTop: 4 },

@@ -55,7 +55,6 @@ export default function ProfileScreen() {
           <InfoRow icon={<Mail size={18} color={Colors.secondary} />} label="Email" value={user?.email ?? "—"} />
           <InfoRow icon={<CreditCard size={18} color={Colors.secondary} />} label="CCCD" value={user?.idCard ?? "-"} />
           <InfoRow icon={<Briefcase size={18} color={Colors.secondary} />} label="Chức danh" value={user?.title ?? "-"} />
-          <InfoRow icon={<Calendar size={18} color={Colors.secondary} />} label="Ngày vào làm" value={user?.joinDate ?? "-"} />
         </View>
       </View>
 

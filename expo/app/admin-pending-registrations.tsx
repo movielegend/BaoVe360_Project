@@ -3,6 +3,7 @@ import { API } from "@/constants/api";
 import TapImage from "@/components/TapImage";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter } from "expo-router";
+import { formatVietnamDateTime, formatRequestApplyDate } from "@/utils/dateTime";
 import React, { useState, useEffect, useCallback } from "react";
 import {
   View,
@@ -265,8 +266,8 @@ export default function AdminPendingRegistrationsScreen() {
                   <MetaChip icon={<CreditCard size={13} color={Colors.secondary} />} label="CCCD" value={reg.idCard} />
                   <MetaChip
                     icon={<Clock size={13} color={Colors.secondary} />}
-                    label="Thời gian"
-                    value={new Date(reg.createdAt).toLocaleString("vi-VN")}
+                    label="Ngày đăng ký"
+                    value={formatRequestApplyDate(reg.createdAt)}
                   />
                 </View>
 

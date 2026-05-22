@@ -251,11 +251,7 @@ export default function AdminHomeScreen() {
               {selectedEmp.accuracy != null ? `  ±${Math.round(selectedEmp.accuracy)}m` : ""}
             </Text>
           )}
-          {selectedEmp.recordedAt && (
-            <Text style={styles.empDetailTime}>
-              Cập nhật: {new Date(selectedEmp.recordedAt).toLocaleString("vi-VN")}
-            </Text>
-          )}
+          
         </View>
       )}
 

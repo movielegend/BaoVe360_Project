@@ -1,6 +1,5 @@
-import createContextHook from "@nkzw/create-context-hook";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from "react";
 import { API } from "@/constants/api";
 import * as Location from "expo-location";
 
@@ -21,38 +20,155 @@ export interface User {
   token?: string;
 }
 
+export type ShiftTrackingStatus = "none" | "checkedin" | "checkedout";
+
+const SHIFT_KEY_PREFIX = "@on_shift_";
+
+function shiftStorageKey(userId: string) {
+  return `${SHIFT_KEY_PREFIX}${userId}`;
+}
+
 interface AuthState {
   user: User | null;
   isLoading: boolean;
   isAuthenticated: boolean;
   isAdmin: boolean;
   isLeader: boolean;
+  /** Đang trong ca — GPS được gửi lên server */
+  isOnShift: boolean;
   login: (phone: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   changePassword: (oldPwd: string, newPwd: string) => Promise<void>;
+  startLocationTracking: () => Promise<void>;
+  stopLocationTracking: () => Promise<void>;
+  refreshShiftStatusFromServer: () => Promise<ShiftTrackingStatus>;
 }
 
-export const [AuthProvider, useAuth] = createContextHook<AuthState>(() => {
+const AuthContext = createContext<AuthState | undefined>(undefined);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isOnShift, setIsOnShift] = useState(false);
   const locationTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const locationBusyRef = useRef<boolean>(false);
+  const userRef = useRef<User | null>(null);
 
-  const stopLocationPresence = useCallback(async (u?: User | null) => {
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  const clearLocationTimer = useCallback(() => {
     if (locationTimerRef.current) {
       clearInterval(locationTimerRef.current);
       locationTimerRef.current = null;
     }
-    const cur = u ?? user;
-    if (cur?.token && cur.role !== "admin") {
-      try {
-        await fetch(API.LOCATION.OFFLINE, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${cur.token}` },
-        });
-      } catch {}
+  }, []);
+
+  const sendLocationUpdate = useCallback(async () => {
+    const cur = userRef.current;
+    if (!cur?.token || cur.role === "admin") return;
+    if (locationBusyRef.current) return;
+    locationBusyRef.current = true;
+    try {
+      const perm = await Location.getForegroundPermissionsAsync();
+      if (!perm.granted) {
+        const req = await Location.requestForegroundPermissionsAsync();
+        if (!req.granted) return;
+      }
+      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const { latitude, longitude, accuracy } = pos.coords;
+      await fetch(API.LOCATION.UPDATE, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${cur.token}`,
+        },
+        body: JSON.stringify({ lat: latitude, lng: longitude, accuracy: accuracy ?? null }),
+      });
+    } catch {
+      // ignore network / permission errors
+    } finally {
+      locationBusyRef.current = false;
     }
-  }, [user]);
+  }, []);
+
+  const markOfflineOnServer = useCallback(async (u?: User | null) => {
+    const cur = u ?? userRef.current;
+    if (!cur?.token || cur.role === "admin") return;
+    try {
+      await fetch(API.LOCATION.OFFLINE, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${cur.token}` },
+      });
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const startLocationTracking = useCallback(async () => {
+    const cur = userRef.current;
+    if (!cur?.token || cur.role === "admin") return;
+
+    setIsOnShift(true);
+    await AsyncStorage.setItem(shiftStorageKey(cur.id), "1");
+
+    if (locationTimerRef.current) return;
+
+    await sendLocationUpdate();
+    locationTimerRef.current = setInterval(() => {
+      sendLocationUpdate();
+    }, 60000);
+  }, [sendLocationUpdate]);
+
+  const stopLocationTracking = useCallback(async () => {
+    const cur = userRef.current;
+    clearLocationTimer();
+    setIsOnShift(false);
+    if (cur?.id) {
+      await AsyncStorage.removeItem(shiftStorageKey(cur.id));
+    }
+    await markOfflineOnServer(cur);
+  }, [clearLocationTimer, markOfflineOnServer]);
+
+  const refreshShiftStatusFromServer = useCallback(async (): Promise<ShiftTrackingStatus> => {
+    const cur = userRef.current;
+    if (!cur?.token || cur.role === "admin") {
+      setIsOnShift(false);
+      return "none";
+    }
+
+    try {
+      const res = await fetch(API.CHECK_IN.TODAY_STATUS, {
+        headers: { Authorization: `Bearer ${cur.token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const status = (data?.status || "none") as ShiftTrackingStatus;
+        if (status === "checkedin") {
+          await startLocationTracking();
+        } else {
+          clearLocationTimer();
+          setIsOnShift(false);
+          await AsyncStorage.removeItem(shiftStorageKey(cur.id));
+          if (status === "checkedout" || status === "none") {
+            await markOfflineOnServer(cur);
+          }
+        }
+        return status;
+      }
+    } catch {
+      // fallback below
+    }
+
+    const local = await AsyncStorage.getItem(shiftStorageKey(cur.id));
+    if (local === "1") {
+      await startLocationTracking();
+      return "checkedin";
+    }
+    setIsOnShift(false);
+    return "none";
+  }, [clearLocationTimer, markOfflineOnServer, startLocationTracking]);
 
   useEffect(() => {
     AsyncStorage.getItem("@auth_user")
@@ -68,6 +184,25 @@ export const [AuthProvider, useAuth] = createContextHook<AuthState>(() => {
       .finally(() => setIsLoading(false));
   }, []);
 
+  useEffect(() => {
+    if (!user?.token || user.role === "admin") {
+      clearLocationTimer();
+      setIsOnShift(false);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      if (cancelled) return;
+      await refreshShiftStatusFromServer();
+    })();
+
+    return () => {
+      cancelled = true;
+      clearLocationTimer();
+    };
+  }, [user?.id, user?.token, user?.role, clearLocationTimer, refreshShiftStatusFromServer]);
+
   const login = useCallback(
     async (phone: string, password: string) => {
       console.log("🔐 Đang đăng nhập với:", phone);
@@ -75,26 +210,26 @@ export const [AuthProvider, useAuth] = createContextHook<AuthState>(() => {
       try {
         const response = await fetch(API.AUTH.LOGIN, {
           method: "POST",
-          headers: { 
+          headers: {
             "Content-Type": "application/json",
-            "Accept": "application/json"
+            Accept: "application/json",
           },
           body: JSON.stringify({ phone, password }),
         });
-        
+
         console.log("📡 Response status:", response.status);
         const text = await response.text();
         console.log("📡 Response raw:", text);
-        
+
         let data;
         try {
           data = JSON.parse(text);
         } catch (e) {
           throw new Error("Server trả về dữ liệu không hợp lệ: " + text);
         }
-        
+
         if (!response.ok) throw new Error(data.error || "Đăng nhập thất bại");
-        
+
         const u: User = {
           id: String(data.user.id),
           userCode: data.user.userCode,
@@ -123,10 +258,10 @@ export const [AuthProvider, useAuth] = createContextHook<AuthState>(() => {
   );
 
   const logout = useCallback(async () => {
-    await stopLocationPresence(user);
+    await stopLocationTracking();
     await AsyncStorage.removeItem("@auth_user");
     setUser(null);
-  }, [stopLocationPresence, user]);
+  }, [stopLocationTracking]);
 
   const changePassword = useCallback(
     async (oldPwd: string, newPwd: string) => {
@@ -135,7 +270,7 @@ export const [AuthProvider, useAuth] = createContextHook<AuthState>(() => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${user.token}`,
+          Authorization: `Bearer ${user.token}`,
         },
         body: JSON.stringify({ oldPassword: oldPwd, newPassword: newPwd }),
       });
@@ -145,55 +280,32 @@ export const [AuthProvider, useAuth] = createContextHook<AuthState>(() => {
     [user]
   );
 
-  useEffect(() => {
-    if (!user?.token) return;
-    if (user.role === "admin") return;
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        isLoading,
+        isAuthenticated: !!user,
+        isAdmin: user?.role === "admin",
+        isLeader: user?.role === "leader",
+        isOnShift,
+        login,
+        logout,
+        changePassword,
+        startLocationTracking,
+        stopLocationTracking,
+        refreshShiftStatusFromServer,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
 
-    let cancelled = false;
-
-    const send = async () => {
-      if (cancelled) return;
-      if (locationBusyRef.current) return;
-      locationBusyRef.current = true;
-      try {
-        const perm = await Location.getForegroundPermissionsAsync();
-        if (!perm.granted) {
-          const req = await Location.requestForegroundPermissionsAsync();
-          if (!req.granted) return;
-        }
-        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-        const { latitude, longitude, accuracy } = pos.coords;
-        await fetch(API.LOCATION.UPDATE, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${user.token}`,
-          },
-          body: JSON.stringify({ lat: latitude, lng: longitude, accuracy: accuracy ?? null }),
-        });
-      } catch {
-      } finally {
-        locationBusyRef.current = false;
-      }
-    };
-
-    send();
-    locationTimerRef.current = setInterval(send, 60000);
-
-    return () => {
-      cancelled = true;
-      stopLocationPresence(user);
-    };
-  }, [stopLocationPresence, user]);
-
-  return {
-    user,
-    isLoading,
-    isAuthenticated: !!user,
-    isAdmin: user?.role === "admin",
-    isLeader: user?.role === "leader",
-    login,
-    logout,
-    changePassword,
-  };
-});
+export function useAuth() {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error("useAuth must be used within an AuthProvider");
+  }
+  return context;
+}

@@ -38,7 +38,7 @@ export default function TapImage({
   const [visible, setVisible] = useState(false);
   const trimmed = uri?.trim() || "";
   const resolved =
-    trimmed.startsWith("file://") ? trimmed : getValidImageUri(uri);
+    trimmed.startsWith("file://") ? trimmed : getValidImageUri(uri ?? null);
 
   if (!resolved) return null;
 

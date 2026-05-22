@@ -51,7 +51,7 @@ export default function CheckInScreenWrapper() {
 }
 
 function CheckInScreen() {
-  const { user } = useAuth();
+  const { user, startLocationTracking, stopLocationTracking, refreshShiftStatusFromServer } = useAuth();
 
 const [targets, setTargets] = useState<any[]>([]);
 const [isLoadingTargets, setIsLoadingTargets] = useState(true);
@@ -143,12 +143,21 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
     }
   };
 
+  const syncTodayCheckInStatus = useCallback(async () => {
+    if (!user?.token) return;
+    const status = await refreshShiftStatusFromServer();
+    if (status === "checkedin") setCheckInStatus("checkedin");
+    else if (status === "checkedout") setCheckInStatus("checkedout");
+    else setCheckInStatus("none");
+  }, [user?.token, refreshShiftStatusFromServer]);
+
   // Gọi fetch khi màn hình mở và khi focus lại
   useFocusEffect(
     useCallback(() => {
       fetchData(!hasLoadedOnce);
       fetchShifts(!hasLoadedOnce);
-    }, [user?.token, hasLoadedOnce])
+      syncTodayCheckInStatus();
+    }, [user?.token, hasLoadedOnce, syncTodayCheckInStatus])
   );
   const selectedTarget = selectedTargetId ? targets.find((t) => t.id === selectedTargetId) : targets[0];
   const assignedTarget = assignedTargetId ? targets.find((t) => t.id === assignedTargetId) : null;
@@ -401,9 +410,14 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
       });
 
       if (response.ok) {
-        // Success!
+        if (pendingCheckType === "checkin") {
+          await startLocationTracking();
+          setCheckInStatus("checkedin");
+        } else {
+          await stopLocationTracking();
+          setCheckInStatus("checkedout");
+        }
         notify({ title: pendingCheckType === "checkin" ? "Đã vào ca" : "Đã ra ca", message: selectedTarget.name }).catch(() => {});
-        setCheckInStatus(pendingCheckType === "checkin" ? "checkedin" : "checkedout");
         setCapturedPhoto(null);
         setFaceVerified(false);
         setActiveShiftId(null);
@@ -420,8 +434,14 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
     }
 
     await addToQueue(item);
+    if (pendingCheckType === "checkin") {
+      await startLocationTracking();
+      setCheckInStatus("checkedin");
+    } else {
+      await stopLocationTracking();
+      setCheckInStatus("checkedout");
+    }
     notify({ title: pendingCheckType === "checkin" ? "Đã vào ca (chờ đồng bộ)" : "Đã ra ca (chờ đồng bộ)", message: selectedTarget.name }).catch(() => {});
-    setCheckInStatus(pendingCheckType === "checkin" ? "checkedin" : "checkedout");
     setCapturedPhoto(null);
     setFaceVerified(false);
     setActiveShiftId(null);
@@ -526,7 +546,7 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
   if (mode === "preview") {
     return (
       <View style={styles.fullContainer}>
-        <TapImage uri={capturedPhoto} style={styles.previewImage} showZoomHint label="Ảnh chấm công" />
+        <Image source={{ uri: capturedPhoto || "" }} style={styles.previewImage} resizeMode="cover" />
         <View style={styles.previewOverlay}>
           <View style={styles.verifiedBadge}>
             <CheckCircle size={16} color="#fff" />
@@ -691,7 +711,14 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
           <Text style={styles.offlineText}>
             Có {pendingCount} bản ghi chưa đồng bộ. Dữ liệu sẽ tự động gửi khi có mạng.
           </Text>
-          <TouchableOpacity style={styles.syncButton} onPress={syncQueue} disabled={isSyncing}>
+          <TouchableOpacity
+            style={styles.syncButton}
+            onPress={async () => {
+              await syncQueue();
+              await syncTodayCheckInStatus();
+            }}
+            disabled={isSyncing}
+          >
             {isSyncing ? (
               <ActivityIndicator color="#fff" size="small" />
             ) : (
@@ -707,6 +734,7 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
       <View style={styles.tipsCard}>
         <Text style={styles.tipsTitle}>Lưu ý chấm công</Text>
         <Text style={styles.tipItem}>• Chỉ chấm công khi đứng trong bán kính {selectedTarget.radius}m</Text>
+        <Text style={styles.tipItem}>• GPS theo dõi chỉ bật sau khi vào ca thành công; ra ca sẽ tắt trên bản đồ admin</Text>
         <Text style={styles.tipItem}>• Bắt buộc selfie bằng camera trước</Text>
         <Text style={styles.tipItem}>• Ảnh được đóng dấu thời gian và tọa độ</Text>
         <Text style={styles.tipItem}>• Nếu ngoài vùng, hệ thống sẽ phát âm báo</Text>

@@ -1,8 +1,11 @@
 /**
- * Gửi OTP qua email — cấu hình MỘT LẦN trên server (không đổi theo từng user).
+ * Gửi OTP qua email — cấu hình MỘT LẦN trên server.
  *
- * Cách 1 (khuyên dùng): RESEND_API_KEY từ https://resend.com
- * Cách 2: SMTP Gmail (SMTP_HOST, SMTP_USER, SMTP_PASS, ...)
+ * Ưu tiên: SendGrid → Resend → SMTP → console (OTP_ALLOW_CONSOLE=1)
+ *
+ * SendGrid: SENDGRID_API_KEY, SENDGRID_FROM (email đã xác minh trên SendGrid)
+ * Resend:   RESEND_API_KEY, RESEND_FROM
+ * SMTP:     SMTP_HOST, SMTP_USER, SMTP_PASS, MAIL_FROM
  */
 
 const nodemailer = require('nodemailer');
@@ -61,11 +64,51 @@ function buildOtpContent(code) {
   return { subject, text, html };
 }
 
+async function sendViaSendGrid(to, code) {
+  const apiKey = process.env.SENDGRID_API_KEY;
+  if (!apiKey) return null;
+
+  const from = process.env.SENDGRID_FROM || process.env.MAIL_FROM;
+  if (!from) {
+    throw new Error('Thiếu SENDGRID_FROM trong .env (email đã xác minh trên SendGrid)');
+  }
+
+  const { subject, text, html } = buildOtpContent(code);
+  const res = await fetch('https://api.sendgrid.com/v3/mail/send', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      personalizations: [{ to: [{ email: normalizeEmail(to) }] }],
+      from: { email: from, name: process.env.SENDGRID_FROM_NAME || 'Bao Ve 360' },
+      subject,
+      content: [
+        { type: 'text/plain', value: text },
+        { type: 'text/html', value: html },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    let msg = `SendGrid lỗi ${res.status}`;
+    try {
+      const j = JSON.parse(body);
+      if (j.errors?.length) msg = j.errors.map((e) => e.message).join('; ');
+    } catch {
+      if (body) msg += `: ${body.slice(0, 200)}`;
+    }
+    throw new Error(msg);
+  }
+  return { provider: 'sendgrid' };
+}
+
 async function sendViaResend(to, code) {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) return null;
 
-  // Giống mẫu Resend: onboarding@resend.dev (gói miễn phí chỉ gửi được tới email đăng ký Resend)
   const from = process.env.RESEND_FROM || 'onboarding@resend.dev';
   const { subject, text, html } = buildOtpContent(code);
 
@@ -108,19 +151,30 @@ async function sendViaSmtp(to, code) {
 
 function isEmailConfigured() {
   return !!(
+    process.env.SENDGRID_API_KEY ||
     process.env.RESEND_API_KEY ||
     (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)
   );
 }
 
 /**
- * Gửi OTP tới đúng địa chỉ email người dùng nhập (mọi email hợp lệ).
- * @returns {Promise<{ provider: string, delivered: boolean }>}
+ * Gửi OTP tới email người dùng.
  */
 async function sendOtpEmail(to, code) {
   const email = normalizeEmail(to);
   if (!isValidEmail(email)) {
     throw new Error('Email không hợp lệ');
+  }
+
+  if (process.env.SENDGRID_API_KEY) {
+    try {
+      const result = await sendViaSendGrid(email, code);
+      console.log(`[Email] SendGrid → ${email}`);
+      return { ...result, delivered: true };
+    } catch (e) {
+      console.error('[Email SendGrid]', e.message);
+      throw e;
+    }
   }
 
   if (process.env.RESEND_API_KEY) {
@@ -134,13 +188,13 @@ async function sendOtpEmail(to, code) {
     }
   }
 
-  let result = await sendViaSmtp(email, code).catch((e) => {
+  const smtpResult = await sendViaSmtp(email, code).catch((e) => {
     console.error('[Email SMTP]', e.message);
     return null;
   });
-  if (result) {
+  if (smtpResult) {
     console.log(`[Email] SMTP → ${email}`);
-    return { ...result, delivered: true };
+    return { ...smtpResult, delivered: true };
   }
 
   if (process.env.OTP_ALLOW_CONSOLE === '1') {
@@ -149,8 +203,7 @@ async function sendOtpEmail(to, code) {
   }
 
   throw new Error(
-    'Chưa bật gửi email thật. Admin thêm RESEND_API_KEY vào backend/.env (một lần, xem .env.example). ' +
-      'Sau đó mọi email người dùng nhập sẽ nhận OTP tự động — không cần cấu hình lại từng lần.'
+    'Chưa bật gửi email. Thêm SENDGRID_API_KEY + SENDGRID_FROM vào backend/.env (xem .env.example).'
   );
 }
 

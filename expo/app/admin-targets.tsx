@@ -379,23 +379,6 @@ export default function AdminTargetsScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.list}>
-        {targets.length > 0 && (
-          <View style={styles.mapWrap}>
-            <GoogleMapView
-              height={240}
-              markers={targets.map((t) => ({
-                id: t.id,
-                lat: t.lat,
-                lng: t.lng,
-                title: t.name,
-                subtitle: t.ratePerHour ? `${t.ratePerHour.toLocaleString("vi-VN")}đ/h` : "",
-                color: "#F59E0B",
-                radius: t.radius || 50,
-              }))}
-            />
-          </View>
-        )}
-
         {targets.map((t) => (
           <View key={t.id} style={styles.card}>
             <View style={styles.cardHeader}>
@@ -448,11 +431,13 @@ export default function AdminTargetsScreen() {
               <Text style={styles.fieldLabel}>Chạm vào bản đồ để ghim vị trí</Text>
               <View style={{ borderRadius: 12, overflow: "hidden" }}>
                 <GoogleMapView
-                  height={220}
+                  height={360}
                   markers={targetForm.lat && targetForm.lng ? [{ id: "pin", lat: parseFloat(targetForm.lat) || 0, lng: parseFloat(targetForm.lng) || 0, title: targetForm.name || "Vị trí mới", color: "#F59E0B", radius: parseInt(targetForm.radius) || 50 }] : []}
                   centerLat={parseFloat(targetForm.lat) || 21.0285}
                   centerLng={parseFloat(targetForm.lng) || 105.8542}
                   onMapPress={handleMapPress}
+                  mapTypeControls // Hiện nút chọn loại bản đồ
+                  searchEnabled   // Hiện ô tìm kiếm vị trí
                 />
               </View>
               <Field label="Tên mục tiêu" value={targetForm.name} onChange={(v) => setTargetForm({ ...targetForm, name: v })} />
@@ -489,7 +474,7 @@ export default function AdminTargetsScreen() {
               <View style={{ borderRadius: 12, overflow: "hidden" }}>
                 {pickerFor && (
                   <GoogleMapView
-                    height={200}
+                    height={360}
                     markers={[{ id: pickerFor.id, lat: pickerFor.lat, lng: pickerFor.lng, title: pickerFor.name, color: "#F59E0B", radius: pickerFor.radius }]}
                   />
                 )}

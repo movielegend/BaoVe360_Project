@@ -86,6 +86,7 @@ export default function GoogleMapView({
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
   var map = L.map('map',{zoomControl:true,attributionControl:false}).setView([${center.lat},${center.lng}], ${zoom});
+  map.zoomControl.setPosition('bottomleft');
   var tile = L.tileLayer('https://mt1.google.com/vt/lyrs=${lyrs}&x={x}&y={y}&z={z}',{maxZoom:20,subdomains:['mt0','mt1','mt2','mt3']}).addTo(map);
   var tempMarker = null;
   function setMapType(lyrs){

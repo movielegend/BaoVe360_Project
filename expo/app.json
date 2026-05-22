@@ -22,7 +22,8 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#0A1628"
       },
-      "package": "app.rork.ua5pbufg5atxadvfj8jr2"
+      "package": "app.rork.ua5pbufg5atxadvfj8jr2",
+      "softwareKeyboardLayoutMode": "adjustResize"
     },
     "web": {
       "favicon": "./assets/images/favicon.png"
