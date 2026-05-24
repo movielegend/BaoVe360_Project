@@ -64,6 +64,21 @@ const app = express();
 const PORT = process.env.PORT || 3001;
 const JWT_SECRET = process.env.JWT_SECRET || 'baove360-secret-key-2026';
 
+function calculateDistance(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const φ1 = (lat1 * Math.PI) / 180;
+  const φ2 = (lat2 * Math.PI) / 180;
+  const Δφ = ((lat2 - lat1) * Math.PI) / 180;
+  const Δλ = ((lon2 - lon1) * Math.PI) / 180;
+
+  const a =
+    Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
+    Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+  return R * c;
+}
+
 function normalizePhone(phone) {
   return String(phone || '').replace(/\D/g, '').replace(/^84/, '0');
 }
@@ -135,18 +150,80 @@ async function getPool() {
   `);
 }
 
+async function ensureSystemConfigTable() {
+  const p = await getPool();
+  await p.request().query(`
+    IF OBJECT_ID('dbo.SystemConfig', 'U') IS NULL
+    BEGIN
+      CREATE TABLE SystemConfig (
+        id INT IDENTITY(1,1) PRIMARY KEY,
+        configKey NVARCHAR(100) UNIQUE NOT NULL,
+        configValue NVARCHAR(500) NOT NULL,
+        description NVARCHAR(500) NULL,
+        updatedAt DATETIME2 DEFAULT GETDATE()
+      );
+      
+      INSERT INTO SystemConfig (configKey, configValue, description) VALUES 
+      ('basicSalaryFixed', '6000000.00', 'Lương cứng cơ bản'),
+      ('standardWorkDays', '26', 'Số công chuẩn/tháng'),
+      ('allowedLeaveDays', '4', 'Số ngày nghỉ phép được phép'),
+      ('allowanceAmount', '1200000.00', 'Phụ cấp thông thường'),
+      ('nightShiftAllowanceAmount', '2000000.00', 'Phụ cấp ca đêm'),
+      ('attendanceBonusAmount', '200000.00', 'Thưởng chuyên cần'),
+      ('overtimeRatePerHour', '25000.00', 'Đơn giá tăng ca/giờ');
+    END
+  `);
+}
+
+async function getSystemConfig() {
+  const p = await getPool();
+  const result = await p.request().query('SELECT configKey, configValue FROM SystemConfig');
+  const config = {};
+  for (const row of result.recordset) {
+    config[row.configKey] = row.configValue;
+  }
+  return config;
+}
+
 ensureTargetAssignmentsTable().catch((e) => console.error("ensureTargetAssignmentsTable:", e));
+ensureSystemConfigTable().catch((e) => console.error("ensureSystemConfigTable:", e));
 
 function authMiddleware(req, res, next) {
-  const auth = req.headers.authorization;
-  if (!auth || !auth.startsWith('Bearer ')) {
+  let token = null;
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    token = authHeader.split(' ')[1];
+  } else if (req.query.token) {
+    token = req.query.token;
+  }
+  
+  if (!token) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
+  
   try {
-    const token = auth.split(' ')[1];
-    req.user = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, JWT_SECRET);
+    req.user = decoded;
+    
+    // Try to check user status in background, but don't block the request
+    getPool().then(pool => {
+      return pool.request()
+        .input('userId', sql.Int, decoded.id)
+        .query('SELECT * FROM Users WHERE id = @userId');
+    }).then(userResult => {
+      if (userResult.recordset.length > 0) {
+        const user = userResult.recordset[0];
+        if (user.status !== 'approved' || user.isActive !== 1) {
+          console.warn('[AUTH] User account is not active or approved:', decoded.id);
+        }
+      }
+    }).catch(dbErr => {
+      console.warn('[AUTH] DB check failed:', dbErr.message);
+    });
+    
     next();
-  } catch {
+  } catch (tokenErr) {
+    console.error('[AUTH] Token error:', tokenErr);
     return res.status(401).json({ error: 'Invalid token' });
   }
 }
@@ -558,6 +635,23 @@ app.post('/api/checkin', authMiddleware, async (req, res) => {
     } catch {}
     if (!finalCheckTime) finalCheckTime = new Date();
     
+    // 1. Kiểm tra xem có ca làm việc nào trong khoảng thời gian hiện tại hay không
+    const currentTime = finalCheckTime.toTimeString().slice(0, 8);
+    const currentDate = finalCheckTime.toISOString().slice(0, 10);
+    const existingShift = await pool.request()
+      .input('userId', sql.Int, req.user.id)
+      .input('currentDate', sql.Date, currentDate)
+      .input('currentTime', sql.NVarChar, currentTime)
+      .query(`SELECT * FROM Shifts 
+               WHERE userId = @userId 
+               AND shiftDate = @currentDate 
+               AND CAST(startTime AS NVARCHAR) <= @currentTime 
+               AND CAST(endTime AS NVARCHAR) >= @currentTime`);
+    
+    if (existingShift.recordset.length === 0) {
+      return res.status(400).json({ error: 'Bạn không có ca làm việc nào trong khoảng thời gian này!' });
+    }
+    
     // Handle base64 image and save to uploads folder
     if (photoUri && photoUri.startsWith('data:image')) {
       const matches = photoUri.match(/^data:image\/([A-Za-z-+/]+);base64,(.+)$/);
@@ -570,14 +664,32 @@ app.post('/api/checkin', authMiddleware, async (req, res) => {
       }
     }
     
+    // Lấy thông tin target (bao gồm tọa độ và bán kính)
+    let targetInfo = null;
     if (typeof targetId === 'string') {
-      const t = await pool.request().input('code', sql.NVarChar, targetId).query('SELECT id FROM Targets WHERE targetCode = @code');
-      resolvedTargetId = t.recordset[0]?.id;
+      const t = await pool.request().input('code', sql.NVarChar, targetId).query('SELECT id, latitude, longitude, radiusMeters FROM Targets WHERE targetCode = @code');
+      targetInfo = t.recordset[0];
+      resolvedTargetId = targetInfo?.id;
     } else if (typeof targetId === 'number') {
-      resolvedTargetId = targetId;
+      const t = await pool.request().input('id', sql.Int, targetId).query('SELECT id, latitude, longitude, radiusMeters FROM Targets WHERE id = @id');
+      targetInfo = t.recordset[0];
+      resolvedTargetId = targetInfo?.id;
     }
     
-    if (!resolvedTargetId) return res.status(400).json({ error: 'Target not found' });
+    if (!resolvedTargetId || !targetInfo) return res.status(400).json({ error: 'Target not found' });
+
+    // 2. Xác thực khoảng cách GPS bằng công thức Haversine
+    let verifiedDistanceMeters = distanceMeters;
+    if (lat != null && lng != null && targetInfo.latitude != null && targetInfo.longitude != null) {
+      verifiedDistanceMeters = calculateDistance(
+        parseFloat(lat),
+        parseFloat(lng),
+        parseFloat(targetInfo.latitude),
+        parseFloat(targetInfo.longitude)
+      );
+    }
+    const allowedRadius = targetInfo.radiusMeters || 50;
+    const isInside = verifiedDistanceMeters <= allowedRadius;
 
     const faceRow = await pool.request()
       .input('userId', sql.Int, req.user.id)
@@ -606,10 +718,10 @@ app.post('/api/checkin', authMiddleware, async (req, res) => {
       .input('checkTime', sql.DateTime2, finalCheckTime)
       .input('lat', sql.Decimal(10,7), lat)
       .input('lng', sql.Decimal(10,7), lng)
-      .input('distance', sql.Int, distanceMeters)
+      .input('distance', sql.Int, Math.round(verifiedDistanceMeters))
       .input('photo', sql.NVarChar, savedPhotoPath)
       .input('faceVerified', sql.Bit, 1)
-      .input('isInside', sql.Bit, distanceMeters <= 50 ? 1 : 0)
+      .input('isInside', sql.Bit, isInside ? 1 : 0)
       .query(`INSERT INTO CheckIns (userId, targetId, shiftId, checkType, checkTime, latitude, longitude, distanceMeters, photoUri, faceVerified, isInsideGeofence, isOfflineSync, syncedAt)
               VALUES (@userId, @targetId, @shiftId, @checkType, @checkTime, @lat, @lng, @distance, @photo, @faceVerified, @isInside, 0, SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'));
               SELECT SCOPE_IDENTITY() as id;`);
@@ -686,10 +798,24 @@ app.get('/api/checkin/today-status', authMiddleware, async (req, res) => {
 app.get('/api/checkin/history', authMiddleware, async (req, res) => {
   try {
     const pool = await getPool();
-    const result = await pool.request().input('userId', sql.Int, req.user.id)
-      .query(`SELECT c.*, t.name as targetName FROM CheckIns c JOIN Targets t ON c.targetId = t.id WHERE c.userId = @userId ORDER BY c.checkTime DESC`);
+    const reqCheck = pool.request().input('userId', sql.Int, req.user.id);
+    let checkQuery = `SELECT c.*, t.name as targetName FROM CheckIns c 
+      LEFT JOIN Targets t ON c.targetId = t.id WHERE c.userId = @userId`;
+
+    if (req.query.monthYear) {
+      const parts = (req.query.monthYear + '').split('/');
+      const m = parseInt(parts[0], 10);
+      const y = parseInt(parts[1], 10);
+      if (m && y) {
+        checkQuery += ` AND MONTH(c.checkTime) = @m AND YEAR(c.checkTime) = @y`;
+        reqCheck.input('m', sql.Int, m).input('y', sql.Int, y);
+      }
+    }
+
+    checkQuery += ` ORDER BY c.checkTime DESC`;
+    const checkResult = await reqCheck.query(checkQuery);
     
-    res.json(result.recordset);
+    res.json(checkResult.recordset);
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -936,13 +1062,21 @@ app.post('/api/schedule/requests', authMiddleware, async (req, res) => {
       .query('SELECT fullName, userCode, team FROM Users WHERE id = @userId');
     const currentUser = userResult.recordset[0];
     
-    await pool.request()
+    const insertResult = await pool.request()
       .input('userId', sql.Int, req.user.id)
       .input('type', sql.NVarChar, requestType)
       .input('title', sql.NVarChar, title)
       .input('description', sql.NVarChar, description)
       .input('date', sql.Date, requestDate)
-      .query(`INSERT INTO Requests (userId, requestType, title, description, requestDate) VALUES (@userId, @type, @title, @description, @date)`);
+      .input('status', sql.NVarChar, 'pending')
+      .query(`INSERT INTO Requests (userId, requestType, title, description, requestDate, status) 
+              OUTPUT INSERTED.*
+              VALUES (@userId, @type, @title, @description, @date, @status)`);
+    const newRequest = insertResult.recordset[0];
+    console.log('📡 New request created:', newRequest);
+    
+    // Broadcast the new request to all clients
+    broadcastEvent('request:created', newRequest);
     
     const managersResult = await pool.request()
       .input('team', sql.NVarChar, currentUser?.team || null)
@@ -1035,11 +1169,17 @@ app.patch('/api/schedule/requests/:id', authMiddleware, adminOrLeaderMiddleware,
       }
     }
 
-    await pool.request()
+    const updateResult = await pool.request()
       .input('id', sql.Int, req.params.id)
       .input('status', sql.NVarChar, status)
       .input('approvedBy', sql.Int, req.user.id)
-      .query(`UPDATE Requests SET status = @status, approvedBy = @approvedBy, approvedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id = @id`);
+      .query(`UPDATE Requests SET status = @status, approvedBy = @approvedBy, approvedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') 
+              OUTPUT INSERTED.*
+              WHERE id = @id`);
+    const updatedRequest = updateResult.recordset[0];
+    
+    // Broadcast the updated request
+    broadcastEvent('request:updated', updatedRequest);
 
     const notifInsert = await pool.request()
       .input('title', sql.NVarChar, status === 'approved' ? 'Yêu cầu đã được duyệt' : 'Yêu cầu bị từ chối')
@@ -1230,40 +1370,75 @@ app.post('/api/equipment/report', authMiddleware, upload.single('photo'), async 
 // ===================== SALARY =====================
 app.get('/api/salary/overview', authMiddleware, async (req, res) => {
   try {
+    console.log('========================================');
+    console.log('[SALARY OVERVIEW] START');
+    console.log('[SALARY OVERVIEW] req.user:', JSON.stringify(req.user, null, 2));
+    console.log('[SALARY OVERVIEW] User ID:', req.user.id, '(type:', typeof req.user.id, ')');
     const pool = await getPool();
-    const result = await pool.request().input('userId', sql.Int, req.user.id)
+    
+    let { month } = req.query;
+    if (!month) {
+      const now = new Date();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const y = now.getFullYear();
+      month = `${m}/${y}`;
+      console.log('[SALARY OVERVIEW] No month provided, defaulting to:', month);
+    }
+    
+    console.log('[SALARY OVERVIEW] Executing query with userId =', req.user.id, 'month =', month);
+    const result = await pool.request()
+      .input('userId', sql.Int, req.user.id)
+      .input('month', sql.NVarChar, month)
       .query(`
         SELECT TOP 1
           id,
           userId,
           monthYear,
-          totalHours,
-          normalHours,
-          otHours,
-          nightHours,
-          lateMinutes,
-          earlyMinutes,
-          baseSalary,
-          otSalary,
-          nightSalary,
-          allowance AS bonus,
-          penalty AS deduction,
+          basicSalaryFixed,
+          standardWorkDays,
+          actualWorkDays,
+          allowedLeaveDays,
+          unapprovedLeaveDays,
+          allowance,
+          nightShiftAllowance,
+          attendanceBonus,
+          overtimePay,
+          lateDeduction,
+          unapprovedLeaveDeduction,
           totalSalary,
           status,
-          createdAt
+          createdAt,
+          lateMinutes,
+          otHours
         FROM Payroll
-        WHERE userId = @userId
+        WHERE userId = @userId AND monthYear = @month
         ORDER BY id DESC
       `);
-    res.json(result.recordset[0] || null);
+    
+    console.log('[SALARY OVERVIEW] Query executed, recordset length:', result.recordset.length);
+    if (result.recordset.length > 0) {
+      console.log('[SALARY OVERVIEW] Record found:', JSON.stringify(result.recordset[0], null, 2));
+    } else {
+      console.log('[SALARY OVERVIEW] NO RECORD FOUND for userId =', req.user.id, 'month =', month);
+    }
+    
+    console.log('[SALARY OVERVIEW] END');
+    console.log('========================================');
+    
+    if (result.recordset.length > 0) {
+      res.json(result.recordset[0]);
+    } else {
+      res.status(404).json({ error: 'Chưa có dữ liệu lương. Vui lòng liên hệ quản trị viên để tạo bảng lương.' });
+    }
   } catch (e) {
-    console.error(e);
+    console.error('[SALARY OVERVIEW] ERROR:', e);
     res.status(500).json({ error: e.message });
   }
 });
 
 app.get('/api/salary/detail', authMiddleware, async (req, res) => {
   try {
+    console.log('[SALARY DETAIL] User ID:', req.user.id);
     const pool = await getPool();
     const result = await pool.request().input('userId', sql.Int, req.user.id)
       .query(`
@@ -1271,27 +1446,35 @@ app.get('/api/salary/detail', authMiddleware, async (req, res) => {
           id,
           userId,
           monthYear,
-          totalHours,
-          normalHours,
-          otHours,
-          nightHours,
-          lateMinutes,
-          earlyMinutes,
-          baseSalary,
-          otSalary,
-          nightSalary,
-          allowance AS bonus,
-          penalty AS deduction,
+          basicSalaryFixed,
+          standardWorkDays,
+          actualWorkDays,
+          allowedLeaveDays,
+          unapprovedLeaveDays,
+          allowance,
+          nightShiftAllowance,
+          attendanceBonus,
+          overtimePay,
+          lateDeduction,
+          unapprovedLeaveDeduction,
           totalSalary,
           status,
-          createdAt
+          createdAt,
+          lateMinutes,
+          otHours
         FROM Payroll
         WHERE userId = @userId
         ORDER BY monthYear DESC
       `);
-    res.json(result.recordset);
+    console.log('[SALARY DETAIL] Found:', result.recordset.length, 'records');
+    
+    if (result.recordset.length > 0) {
+      res.json(result.recordset);
+    } else {
+      res.json([]);
+    }
   } catch (e) {
-    console.error(e);
+    console.error('[SALARY DETAIL] Error:', e);
     res.status(500).json({ error: e.message });
   }
 });
@@ -1523,63 +1706,90 @@ app.post('/api/admin/pending-registrations/:id/reject', authMiddleware, adminMid
 // ===================== PAYROLL ENGINE =====================
 app.get('/api/admin/payroll', authMiddleware, adminMiddleware, async (req, res) => {
   try {
-    const { monthYear } = req.query;
+    let { monthYear } = req.query;
     const pool = await getPool();
+    
+    // Nếu không có monthYear, mặc định lấy tháng hiện tại
+    if (!monthYear) {
+      const now = new Date();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const y = now.getFullYear();
+      monthYear = `${m}/${y}`;
+      console.log('[ADMIN PAYROLL] No monthYear provided, defaulting to:', monthYear);
+    }
+    
     const result = await pool.request().input('my', sql.NVarChar, monthYear)
       .query(`
         SELECT 
           p.id,
           p.userId,
           p.monthYear,
-          p.totalHours,
-          p.normalHours,
-          p.otHours,
-          p.nightHours,
-          p.lateMinutes,
-          p.earlyMinutes,
-          p.baseSalary,
-          p.otSalary,
-          p.nightSalary,
-          p.allowance AS bonus,
-          p.penalty AS deduction,
+          p.basicSalaryFixed,
+          p.standardWorkDays,
+          p.actualWorkDays,
+          p.allowedLeaveDays,
+          p.unapprovedLeaveDays,
+          p.allowance,
+          p.nightShiftAllowance,
+          p.attendanceBonus,
+          p.overtimePay,
+          p.lateDeduction,
+          p.unapprovedLeaveDeduction,
           p.totalSalary,
           p.status,
           p.createdAt,
           u.fullName,
-          u.userCode
+          u.userCode,
+          u.fullName AS name,
+          p.lateMinutes,
+          p.otHours
         FROM Payroll p
         JOIN Users u ON p.userId = u.id
         WHERE p.monthYear = @my
         ORDER BY p.totalSalary DESC
       `);
-    res.json(result.recordset);
+    
+    if (result.recordset.length > 0) {
+      res.json(result.recordset);
+    } else {
+      res.json([]);
+    }
   } catch (e) {
-    console.error(e);
+    console.error('[ADMIN PAYROLL] Error:', e);
     res.status(500).json({ error: e.message });
   }
 });
 
 app.get('/api/admin/payroll/export', authMiddleware, adminMiddleware, async (req, res) => {
   try {
-    const { monthYear } = req.query;
+    let { monthYear } = req.query;
+    if (!monthYear) {
+      const now = new Date();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const y = now.getFullYear();
+      monthYear = `${m}/${y}`;
+      console.log('[ADMIN PAYROLL EXPORT] No monthYear provided, defaulting to:', monthYear);
+    }
     const pool = await getPool();
     const result = await pool.request().input('my', sql.NVarChar, monthYear)
       .query(`
         SELECT 
           u.userCode AS "Mã nhân viên",
           u.fullName AS "Họ và tên",
-          p.totalHours AS "Tổng giờ làm",
-          p.normalHours AS "Giờ thường",
-          p.otHours AS "Giờ OT",
-          p.nightHours AS "Giờ đêm",
-          p.lateMinutes AS "Đi muộn (phút)",
-          p.earlyMinutes AS "Về sớm (phút)",
-          p.baseSalary AS "Lương cơ bản",
-          p.otSalary AS "Lương OT",
-          p.nightSalary AS "Lương đêm",
+          p.basicSalaryFixed AS "Lương cứng",
+          p.standardWorkDays AS "Công chuẩn",
+          p.actualWorkDays AS "Ngày làm thực tế",
+          p.allowedLeaveDays AS "Ngày nghỉ phép",
+          p.unapprovedLeaveDays AS "Ngày nghỉ ngoài quy định",
           p.allowance AS "Phụ cấp",
-          p.penalty AS "Khấu trừ",
+          p.nightShiftAllowance AS "Phụ cấp ca đêm",
+          p.attendanceBonus AS "Chuyên cần",
+          p.overtimePay AS "Tăng ca",
+          p.lateDeduction AS "Phạt đi trễ",
+          p.unapprovedLeaveDeduction AS "Phạt nghỉ ngoài quy định",
           p.totalSalary AS "Tổng lương",
+          p.lateMinutes AS "Số phút đi trễ",
+          p.otHours AS "Số giờ tăng ca",
           p.status AS "Trạng thái"
         FROM Payroll p
         JOIN Users u ON p.userId = u.id
@@ -1593,9 +1803,9 @@ app.get('/api/admin/payroll/export', authMiddleware, adminMiddleware, async (req
     XLSX.utils.book_append_sheet(workbook, worksheet, `BangLuong_${monthYear.replace('/', '_')}`);
 
     const wscols = [
-      { wch: 15 }, { wch: 25 }, { wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 10 },
-      { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 12 },
-      { wch: 12 }, { wch: 15 }, { wch: 12 }
+      { wch: 15 }, { wch: 25 }, { wch: 12 }, { wch: 12 }, { wch: 18 }, { wch: 18 },
+      { wch: 18 }, { wch: 12 }, { wch: 18 }, { wch: 12 }, { wch: 12 },
+      { wch: 18 }, { wch: 18 }, { wch: 12 }, { wch: 18 }, { wch: 15 }, { wch: 12 }
     ];
     worksheet['!cols'] = wscols;
 
@@ -1685,20 +1895,23 @@ app.get('/api/admin/payroll/:payrollId/export', authMiddleware, adminMiddleware,
       { "Thông tin": "Đội", "Giá trị": payroll.team || "" },
       { "Thông tin": "Tháng/Năm", "Giá trị": monthYear },
       { "Thông tin": "", "Giá trị": "" },
-      { "Thông tin": "Tổng giờ làm", "Giá trị": payroll.totalHours },
-      { "Thông tin": "Giờ thường", "Giá trị": payroll.normalHours },
-      { "Thông tin": "Giờ OT", "Giá trị": payroll.otHours },
-      { "Thông tin": "Giờ đêm", "Giá trị": payroll.nightHours },
-      { "Thông tin": "Đi muộn (phút)", "Giá trị": payroll.lateMinutes },
-      { "Thông tin": "Về sớm (phút)", "Giá trị": payroll.earlyMinutes },
+      { "Thông tin": "Công chuẩn", "Giá trị": payroll.standardWorkDays },
+      { "Thông tin": "Ngày làm thực tế", "Giá trị": payroll.actualWorkDays },
+      { "Thông tin": "Ngày nghỉ phép", "Giá trị": payroll.allowedLeaveDays },
+      { "Thông tin": "Ngày nghỉ ngoài quy định", "Giá trị": payroll.unapprovedLeaveDays },
+      { "Thông tin": "Số phút đi trễ", "Giá trị": payroll.lateMinutes },
+      { "Thông tin": "Số giờ tăng ca", "Giá trị": payroll.otHours },
       { "Thông tin": "", "Giá trị": "" },
-      { "Thông tin": "Lương cơ bản", "Giá trị": payroll.baseSalary },
-      { "Thông tin": "Lương OT", "Giá trị": payroll.otSalary },
-      { "Thông tin": "Lương đêm", "Giá trị": payroll.nightSalary },
+      { "Thông tin": "Lương cứng", "Giá trị": payroll.basicSalaryFixed },
       { "Thông tin": "Phụ cấp", "Giá trị": payroll.allowance },
-      { "Thông tin": "Khấu trừ", "Giá trị": payroll.penalty },
+      { "Thông tin": "Phụ cấp ca đêm", "Giá trị": payroll.nightShiftAllowance },
+      { "Thông tin": "Chuyên cần", "Giá trị": payroll.attendanceBonus },
+      { "Thông tin": "Tăng ca", "Giá trị": payroll.overtimePay },
+      { "Thông tin": "Phạt đi trễ", "Giá trị": payroll.lateDeduction },
+      { "Thông tin": "Phạt nghỉ ngoài quy định", "Giá trị": payroll.unapprovedLeaveDeduction },
+      { "Thông tin": "", "Giá trị": "" },
       { "Thông tin": "Tổng lương", "Giá trị": payroll.totalSalary },
-      { "Thông tin": "Trạng thái", "Giá trị": payroll.status === 'paid' ? 'Đã trả lương' : 'Chưa trả lương' },
+      { "Thông tin": "Trạng thái", "Giá trị": payroll.status === 'paid' ? 'Đã trả lương' : payroll.status === 'unpaid' ? 'Chưa trả lương' : 'Đã tính' },
     ];
 
     const shiftsData = shiftsResult.recordset.map(s => ({
@@ -1780,11 +1993,18 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
     const toVietnamKey = (d) => {
       const dt = new Date(d);
       if (Number.isNaN(dt.getTime())) return null;
-      const vn = new Date(dt.getTime() + 7 * 60 * 60 * 1000);
-      const y = vn.getUTCFullYear();
-      const m = String(vn.getUTCMonth() + 1).padStart(2, '0');
-      const day = String(vn.getUTCDate()).padStart(2, '0');
-      return `${y}-${m}-${day}`;
+      const dtf = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+      const parts = dtf.formatToParts(dt);
+      const map = {};
+      for (const p of parts) {
+        if (p.type !== 'literal') map[p.type] = p.value;
+      }
+      return `${map.year}-${map.month}-${map.day}`;
     };
 
     const vnMidnightUtc = (year, month, day) => new Date(Date.UTC(year, month - 1, day, 0, 0, 0) - 7 * 60 * 60 * 1000);
@@ -1843,6 +2063,8 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
 
     const my = parseMonthYear(monthYear);
     if (!my) return res.status(400).json({ error: 'monthYear không hợp lệ. Dạng MM/YYYY' });
+    const formattedMonthYear = `${String(my.month).padStart(2, '0')}/${my.year}`;
+    console.log('[PAYROLL] Using formatted monthYear:', formattedMonthYear);
 
     const startUtc = vnMidnightUtc(my.year, my.month, 1);
     const nextMonth = my.month === 12 ? { year: my.year + 1, month: 1 } : { year: my.year, month: my.month + 1 };
@@ -1853,8 +2075,10 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
     const endDate = `${nextMonth.year}-${String(nextMonth.month).padStart(2, '0')}-01`;
 
     const users = await pool.request().query("SELECT id, allowanceCoefficient FROM Users WHERE (role = 'employee' OR role = 'leader') AND status = 'approved' AND isActive = 1");
+    console.log('[PAYROLL] Found users:', users.recordset.length);
 
     for (const u of users.recordset) {
+      console.log('[PAYROLL] Processing user:', u.id);
       const userId = u.id;
 
       const shiftsRes = await pool.request()
@@ -1899,8 +2123,24 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
         ...c,
         checkTime: new Date(c.checkTime),
       }));
+      console.log('[PAYROLL] User', userId, 'CheckIns count:', checkins.length);
 
       const shifts = shiftsRes.recordset;
+      console.log('[PAYROLL] User', userId, 'Shifts count:', shifts.length);
+
+      const leaveRequestsRes = await pool.request()
+        .input('userId', sql.Int, userId)
+        .input('startDate', sql.Date, startDate)
+        .input('endDate', sql.Date, endDate)
+        .query(`
+          SELECT requestDate, status
+          FROM Requests
+          WHERE userId = @userId
+            AND requestType = 'leave'
+            AND requestDate >= @startDate
+            AND requestDate < @endDate
+        `);
+      const leaveRequests = leaveRequestsRes.recordset;
 
       let totalMinutes = 0;
       let otMinutes = 0;
@@ -1911,6 +2151,7 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
       let otSalary = 0;
       let nightSalary = 0;
       let penalty = 0;
+      const workedDaysSet = new Set();
 
       const addFromInterval = ({ start, end, rate, nightMul, otMul, scheduledStart, scheduledEnd }) => {
         if (!start || !end) return;
@@ -1933,28 +2174,48 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
         earlyMinutes += earlyMin;
 
         const ratePerMinute = (rate || 0) / 60;
+        const otRatePerMinute = 25000.00 / 60;
         baseSalary += workedMin * ratePerMinute;
-        otSalary += otMin * ratePerMinute * Math.max(0, (otMul || 1) - 1);
+        otSalary += otMin * otRatePerMinute;
         nightSalary += nightMin * ratePerMinute * Math.max(0, (nightMul || 1) - 1);
         penalty += (lateMin + earlyMin) * ratePerMinute;
+
+        const dayKey = toVietnamKey(start);
+        if (dayKey) workedDaysSet.add(dayKey);
       };
 
       if (shifts.length > 0) {
         for (const s of shifts) {
-          if (!s.targetId || !s.ratePerHour) continue;
+          console.log('[PAYROLL] Processing shift:', s.id, 'targetId:', s.targetId, 'ratePerHour:', s.ratePerHour);
+          if (!s.targetId || !s.ratePerHour) {
+            console.log('[PAYROLL] SKIPPING shift - no targetId or ratePerHour');
+            continue;
+          }
 
           const startAt = vnDateTimeToUtc(s.shiftDate, s.startTime);
           let endAt = vnDateTimeToUtc(s.shiftDate, s.endTime);
-          if (!startAt || !endAt) continue;
+          console.log('[PAYROLL] Shift time:', { shiftDate: s.shiftDate, startTime: s.startTime, endTime: s.endTime, startAt, endAt });
+          if (!startAt || !endAt) {
+            console.log('[PAYROLL] SKIPPING shift - invalid startAt/endAt');
+            continue;
+          }
           if (endAt.getTime() <= startAt.getTime()) endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
 
           const windowStart = new Date(startAt.getTime() - 6 * 60 * 60 * 1000);
           const windowEnd = new Date(endAt.getTime() + 10 * 60 * 60 * 1000);
-
+          console.log('[PAYROLL] Searching checkins between', windowStart, 'and', windowEnd, 'targetId', s.targetId);
+          
           const related = checkins.filter((c) => c.targetId === s.targetId && c.checkTime >= windowStart && c.checkTime <= windowEnd);
+          console.log('[PAYROLL] Found related checkins:', related.length);
+          
           const inC = related.find((c) => c.checkType === 'checkin');
           const outC = [...related].reverse().find((c) => c.checkType === 'checkout');
-          if (!inC || !outC) continue;
+          console.log('[PAYROLL] Checkin found:', !!inC, 'Checkout found:', !!outC);
+          
+          if (!inC || !outC) {
+            console.log('[PAYROLL] SKIPPING shift - missing checkin or checkout');
+            continue;
+          }
 
           addFromInterval({
             start: inC.checkTime,
@@ -1992,22 +2253,65 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
         }
       }
 
+      // Thêm tất cả các ngày có ít nhất 1 checkin vào workedDaysSet (để tính ngày đi làm thực tế chính xác hơn)
+      for (const c of checkins) {
+        const dayKey = toVietnamKey(c.checkTime);
+        if (dayKey) workedDaysSet.add(dayKey);
+      }
+
       const totalHours = Math.round((totalMinutes / 60) * 100) / 100;
       const otHours = Math.round((otMinutes / 60) * 100) / 100;
       const normalHours = Math.max(0, Math.round(((totalMinutes - otMinutes) / 60) * 100) / 100);
       const nightHours = Math.round((nightMinutes / 60) * 100) / 100;
 
-      const allowance = 0;
-      const totalSalary = Math.max(0, baseSalary + otSalary + nightSalary + allowance - penalty);
+      const config = await getSystemConfig();
+      const basicSalaryFixed = parseFloat(config.basicSalaryFixed || '6000000.00');
+      const standardWorkDays = parseInt(config.standardWorkDays || '26', 10);
+      const actualWorkDays = workedDaysSet.size;
+      const allowedLeaveDays = parseInt(config.allowedLeaveDays || '4', 10);
+      
+      const approvedLeaveDays = leaveRequests.filter(r => r.status === 'approved').length;
+      const unapprovedLeaveDays = Math.max(0, standardWorkDays - actualWorkDays - approvedLeaveDays);
+      
+      const hasNightShift = shifts.some(s => s.isNightShift === 1) || (nightMinutes > 0);
+      const allowance = hasNightShift ? 0.00 : parseFloat(config.allowanceAmount || '1200000.00');
+      const nightShiftAllowance = hasNightShift ? parseFloat(config.nightShiftAllowanceAmount || '2000000.00') : 0.00;
+      
+      const attendanceBonus = (unapprovedLeaveDays === 0 && lateMinutes === 0 && earlyMinutes === 0) 
+        ? parseFloat(config.attendanceBonusAmount || '200000.00') 
+        : 0.00;
+      
+      const overtimePay = otHours * parseFloat(config.overtimeRatePerHour || '25000.00');
+      const lateDeduction = lateMinutes * (basicSalaryFixed / (standardWorkDays * 8 * 60));
+      const unapprovedLeaveDeduction = unapprovedLeaveDays * (basicSalaryFixed / standardWorkDays);
+      
+      const totalSalaryNewRules = Math.max(0, Math.round(
+        basicSalaryFixed + 
+        allowance + 
+        nightShiftAllowance + 
+        attendanceBonus + 
+        overtimePay - 
+        lateDeduction - 
+        unapprovedLeaveDeduction
+      ));
+      let totalSalary = totalSalaryNewRules;
+
+      console.log('[PAYROLL] User', userId, 'Calculated (NEW RULES):', { 
+        basicSalaryFixed, standardWorkDays, actualWorkDays, 
+        allowedLeaveDays, approvedLeaveDays, unapprovedLeaveDays, 
+        allowance, nightShiftAllowance, attendanceBonus, 
+        overtimePay, lateDeduction, unapprovedLeaveDeduction, 
+        totalSalary 
+      });
 
       await pool.request()
         .input('userId', sql.Int, userId)
-        .input('my', sql.NVarChar, monthYear)
+        .input('my', sql.NVarChar, formattedMonthYear)
         .query('DELETE FROM Payroll WHERE userId = @userId AND monthYear = @my');
 
       await pool.request()
         .input('userId', sql.Int, userId)
-        .input('monthYear', sql.NVarChar, monthYear)
+        .input('monthYear', sql.NVarChar, formattedMonthYear)
         .input('totalHours', sql.Decimal(8, 2), totalHours)
         .input('normalHours', sql.Decimal(8, 2), normalHours)
         .input('otHours', sql.Decimal(8, 2), otHours)
@@ -2021,16 +2325,31 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
         .input('penalty', sql.Decimal(15, 2), penalty)
         .input('totalSalary', sql.Decimal(15, 2), totalSalary)
         .input('status', sql.NVarChar, 'calculated')
+        .input('basicSalaryFixed', sql.Decimal(18, 2), basicSalaryFixed)
+        .input('standardWorkDays', sql.Int, standardWorkDays)
+        .input('actualWorkDays', sql.Int, actualWorkDays)
+        .input('allowedLeaveDays', sql.Int, allowedLeaveDays)
+        .input('unapprovedLeaveDays', sql.Int, unapprovedLeaveDays)
+        .input('nightShiftAllowance', sql.Decimal(18, 2), nightShiftAllowance)
+        .input('attendanceBonus', sql.Decimal(18, 2), attendanceBonus)
+        .input('overtimePay', sql.Decimal(18, 2), overtimePay)
+        .input('lateDeduction', sql.Decimal(18, 2), lateDeduction)
+        .input('unapprovedLeaveDeduction', sql.Decimal(18, 2), unapprovedLeaveDeduction)
         .query(`
           INSERT INTO Payroll (
             userId, monthYear, totalHours, normalHours, otHours, nightHours, lateMinutes, earlyMinutes,
-            baseSalary, otSalary, nightSalary, allowance, penalty, totalSalary, status
+            baseSalary, otSalary, nightSalary, allowance, penalty, totalSalary, status,
+            basicSalaryFixed, standardWorkDays, actualWorkDays, allowedLeaveDays, unapprovedLeaveDays,
+            nightShiftAllowance, attendanceBonus, overtimePay, lateDeduction, unapprovedLeaveDeduction
           )
           VALUES (
             @userId, @monthYear, @totalHours, @normalHours, @otHours, @nightHours, @lateMinutes, @earlyMinutes,
-            @baseSalary, @otSalary, @nightSalary, @allowance, @penalty, @totalSalary, @status
+            @baseSalary, @otSalary, @nightSalary, @allowance, @penalty, @totalSalary, @status,
+            @basicSalaryFixed, @standardWorkDays, @actualWorkDays, @allowedLeaveDays, @unapprovedLeaveDays,
+            @nightShiftAllowance, @attendanceBonus, @overtimePay, @lateDeduction, @unapprovedLeaveDeduction
           )
         `);
+      console.log('[PAYROLL] User', userId, 'Payroll saved to DB!');
     }
 
     res.json({ message: 'Tính lương thành công' });
@@ -2105,8 +2424,10 @@ app.post('/api/admin/inventory', authMiddleware, adminMiddleware, upload.single(
     const rowRes = await pool.request()
       .input('id', sql.Int, id)
       .query(`SELECT e.*, c.name as categoryName, NULL as assignedToName FROM Equipment e LEFT JOIN EquipmentCategories c ON e.categoryId = c.id WHERE e.id = @id`);
+    const newEquipment = rowRes.recordset[0];
+    broadcastEvent('equipment:created', newEquipment);
 
-    res.json(rowRes.recordset[0]);
+    res.json(newEquipment);
   } catch (e) {
     console.error(e);
     if (String(e?.message || '').includes('UNIQUE') || String(e?.message || '').includes('duplicate')) {
@@ -2174,8 +2495,10 @@ app.put('/api/admin/inventory/:id', authMiddleware, adminMiddleware, upload.sing
     const rowRes = await pool.request()
       .input('id', sql.Int, id)
       .query(`SELECT e.*, c.name as categoryName, u.fullName as assignedToName FROM Equipment e LEFT JOIN EquipmentCategories c ON e.categoryId = c.id LEFT JOIN EquipmentAssignments ea ON e.id = ea.equipmentId AND ea.status = 'active' LEFT JOIN Users u ON ea.userId = u.id WHERE e.id = @id`);
+    const updatedEquipment = rowRes.recordset[0];
+    broadcastEvent('equipment:updated', updatedEquipment);
 
-    res.json(rowRes.recordset[0]);
+    res.json(updatedEquipment);
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -2194,7 +2517,7 @@ app.delete('/api/admin/inventory/:id', authMiddleware, adminMiddleware, async (r
       const r = new sql.Request(tx);
       r.input('id', sql.Int, id);
 
-      const existing = await r.query('SELECT TOP 1 imageUrl FROM Equipment WHERE id = @id');
+      const existing = await r.query('SELECT TOP 1 imageUrl, equipmentCode FROM Equipment WHERE id = @id');
       if (!existing.recordset[0]) {
         await tx.rollback();
         return res.status(404).json({ error: 'Không tìm thấy thiết bị' });
@@ -2203,14 +2526,16 @@ app.delete('/api/admin/inventory/:id', authMiddleware, adminMiddleware, async (r
       const filePaths = [];
       const equipImg = existing.recordset[0]?.imageUrl;
       if (equipImg) filePaths.push(equipImg);
+      const equipCode = existing.recordset[0]?.equipmentCode;
+      r.input('code', sql.NVarChar, equipCode);
 
-      const reportPhotos = await r.query("IF OBJECT_ID('dbo.EquipmentReport','U') IS NOT NULL SELECT photoUri FROM EquipmentReport WHERE equipmentId = @id ELSE SELECT CAST(NULL AS NVARCHAR(500)) AS photoUri WHERE 1=0");
+      const reportPhotos = await r.query("IF OBJECT_ID('dbo.EquipmentReport','U') IS NOT NULL SELECT photoUri FROM EquipmentReport WHERE CAST(equipmentId AS NVARCHAR(50)) = CAST(@id AS NVARCHAR(50)) OR equipmentId = @code ELSE SELECT CAST(NULL AS NVARCHAR(500)) AS photoUri WHERE 1=0");
       for (const row of reportPhotos.recordset) if (row.photoUri) filePaths.push(row.photoUri);
       const reportPhotos2 = await r.query("IF OBJECT_ID('dbo.EquipmentReports','U') IS NOT NULL SELECT photoUri FROM EquipmentReports WHERE equipmentId = @id ELSE SELECT CAST(NULL AS NVARCHAR(500)) AS photoUri WHERE 1=0");
       for (const row of reportPhotos2.recordset) if (row.photoUri) filePaths.push(row.photoUri);
 
       await r.query("IF OBJECT_ID('dbo.EquipmentAssignments','U') IS NOT NULL DELETE FROM EquipmentAssignments WHERE equipmentId = @id");
-      await r.query("IF OBJECT_ID('dbo.EquipmentReport','U') IS NOT NULL DELETE FROM EquipmentReport WHERE equipmentId = @id");
+      await r.query("IF OBJECT_ID('dbo.EquipmentReport','U') IS NOT NULL DELETE FROM EquipmentReport WHERE CAST(equipmentId AS NVARCHAR(50)) = CAST(@id AS NVARCHAR(50)) OR equipmentId = @code");
       await r.query("IF OBJECT_ID('dbo.EquipmentReports','U') IS NOT NULL DELETE FROM EquipmentReports WHERE equipmentId = @id");
       await r.query('DELETE FROM Equipment WHERE id = @id');
 
@@ -2231,6 +2556,7 @@ app.delete('/api/admin/inventory/:id', authMiddleware, adminMiddleware, async (r
         } catch {}
       }
 
+      broadcastEvent('equipment:deleted', { id: id });
       res.json({ message: 'Xóa thiết bị thành công' });
     } catch (e) {
       try { await tx.rollback(); } catch {}
@@ -2285,7 +2611,10 @@ app.post('/api/admin/inventory/:id/assign', authMiddleware, adminMiddleware, asy
         VALUES (N'Bạn được cấp thiết bị', @msg, 'equipment_assign', @userId)
       `);
 
+      const updatedEquipRes = await r.query(`SELECT e.*, c.name as categoryName, u.fullName as assignedToName FROM Equipment e LEFT JOIN EquipmentCategories c ON e.categoryId = c.id LEFT JOIN EquipmentAssignments ea ON e.id = ea.equipmentId AND ea.status = 'active' LEFT JOIN Users u ON ea.userId = u.id WHERE e.id = @equipmentId`);
+      const updatedEquipment = updatedEquipRes.recordset[0];
       await tx.commit();
+      broadcastEvent('equipment:updated', updatedEquipment);
       res.json({ message: 'Giao thiết bị thành công' });
     } catch (e) {
       try { await tx.rollback(); } catch {}
@@ -2332,7 +2661,10 @@ app.post('/api/admin/inventory/:id/return', authMiddleware, adminMiddleware, asy
         `);
       }
 
+      const updatedEquipRes = await r.query(`SELECT e.*, c.name as categoryName, NULL as assignedToName FROM Equipment e LEFT JOIN EquipmentCategories c ON e.categoryId = c.id WHERE e.id = @equipmentId`);
+      const updatedEquipment = updatedEquipRes.recordset[0];
       await tx.commit();
+      broadcastEvent('equipment:updated', updatedEquipment);
       res.json({ message: 'Thu hồi thiết bị thành công' });
     } catch (e) {
       try { await tx.rollback(); } catch {}
@@ -2447,6 +2779,42 @@ app.post('/api/admin/equipment-reports/:id/reject', authMiddleware, adminMiddlew
 });
 
 // ===================== USER MANAGEMENT =====================
+// ===================== SYSTEM CONFIG =====================
+app.get('/api/admin/system-config', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const config = await getSystemConfig();
+    res.json(config);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.put('/api/admin/system-config', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const updates = req.body;
+    
+    for (const [key, value] of Object.entries(updates)) {
+      await pool.request()
+        .input('key', sql.NVarChar, key)
+        .input('value', sql.NVarChar, String(value))
+        .query(`
+          IF EXISTS (SELECT 1 FROM SystemConfig WHERE configKey = @key)
+            UPDATE SystemConfig SET configValue = @value, updatedAt = GETDATE() WHERE configKey = @key
+          ELSE
+            INSERT INTO SystemConfig (configKey, configValue) VALUES (@key, @value)
+        `);
+    }
+    
+    const updatedConfig = await getSystemConfig();
+    res.json(updatedConfig);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.delete('/api/users/:id', authMiddleware, adminMiddleware, async (req, res) => {
   try {
     const userId = parseInt(req.params.id, 10);
@@ -2605,7 +2973,7 @@ app.put('/api/users/:id', authMiddleware, adminMiddleware, async (req, res) => {
 app.get('/api/admin/shifts', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
   try {
     const pool = await getPool();
-    const { date, targetId } = req.query;
+    const { date, targetId, monthYear } = req.query;
     let query = `SELECT s.*, u.fullName, u.userCode, t.name as targetName 
                  FROM Shifts s 
                  LEFT JOIN Users u ON s.userId = u.id 
@@ -2616,6 +2984,13 @@ app.get('/api/admin/shifts', authMiddleware, adminOrLeaderMiddleware, async (req
     if (date) {
       query += ` AND s.shiftDate = @date`;
       request.input('date', sql.Date, date);
+    } else if (monthYear) {
+      const [month, year] = String(monthYear).split('/');
+      const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
+      const endDate = `${year}-${String(parseInt(month) + 1).padStart(2, '0')}-01`;
+      query += ` AND s.shiftDate >= @startDate AND s.shiftDate < @endDate`;
+      request.input('startDate', sql.Date, startDate);
+      request.input('endDate', sql.Date, endDate);
     }
     if (targetId) {
       query += ` AND s.targetId = @targetId`;
@@ -2633,11 +3008,8 @@ app.get('/api/admin/shifts', authMiddleware, adminOrLeaderMiddleware, async (req
 
 app.post('/api/admin/shifts', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
   try {
-    const { name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, status } = req.body;
+    const { name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, shiftDates, status } = req.body;
     const pool = await getPool();
-    const codeResult = await pool.request().query("SELECT COUNT(*) as cnt FROM Shifts");
-    const count = codeResult.recordset[0].cnt;
-    const shiftCode = `CA${String(count + 1).padStart(3, '0')}`;
     
     const formatTime = (timeStr) => {
       if (!timeStr) return null;
@@ -2651,45 +3023,68 @@ app.post('/api/admin/shifts', authMiddleware, adminOrLeaderMiddleware, async (re
     const formattedStartTime = formatTime(startTime);
     const formattedEndTime = formatTime(endTime);
 
-    await pool.request()
-      .input('code', sql.NVarChar, shiftCode)
-      .input('name', sql.NVarChar, name)
-      .input('startTime', sql.NVarChar, formattedStartTime)
-      .input('endTime', sql.NVarChar, formattedEndTime)
-      .input('isNight', sql.Bit, isNightShift || 0)
-      .input('isOT', sql.Bit, isOvertime || 0)
-      .input('targetId', sql.Int, targetId || null)
-      .input('userId', sql.Int, userId || null)
-      .input('shiftDate', sql.Date, shiftDate)
-      .input('status', sql.NVarChar, status === 'confirmed' ? 'confirmed' : 'scheduled')
-      .query(`INSERT INTO Shifts (shiftCode, name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, status)
-               VALUES (@code, @name, CAST(@startTime AS TIME), CAST(@endTime AS TIME), @isNight, @isOT, @targetId, @userId, @shiftDate, @status)`);
+    const datesToProcess = shiftDates && Array.isArray(shiftDates) ? shiftDates : [shiftDate];
     
-    // Get the full shift data to broadcast
-    const shiftResult = await pool.request()
-      .input('code', sql.NVarChar, shiftCode)
-      .query(`SELECT s.*, u.fullName, u.userCode, t.name as targetName 
-              FROM Shifts s 
-              LEFT JOIN Users u ON s.userId = u.id 
-              LEFT JOIN Targets t ON s.targetId = t.id 
-              WHERE s.shiftCode = @code`);
-    const newShift = shiftResult.recordset[0];
-    if (newShift) {
-      broadcastEvent('shift:created', newShift);
-    }
-    
-    if (userId) {
-      const notifInsert = await pool.request()
-        .input('title', sql.NVarChar, 'Ca làm mới')
-        .input('msg', sql.NVarChar, `Bạn được phân ca ${name} vào ngày ${shiftDate}`)
-        .input('type', sql.NVarChar, 'shift')
-        .input('userId', sql.Int, userId)
-        .query(`INSERT INTO Notifications (title, message, type, userId, isRead) VALUES (@title, @msg, @type, @userId, 0);
-                SELECT SCOPE_IDENTITY() as id;`);
-      const notifId = notifInsert.recordset[0]?.id;
-      const notifResult = await pool.request().input('notifId', sql.Int, notifId).query('SELECT * FROM Notifications WHERE id = @notifId');
-      if (notifResult.recordset[0]) {
-        broadcastEvent('notification:new', notifResult.recordset[0]);
+    for (let i = 0; i < datesToProcess.length; i++) {
+      const currentDate = datesToProcess[i];
+      
+      // Kiểm tra xem nhân viên đã có ca làm việc nào trong ngày này chưa
+      if (userId) {
+        const existingShift = await pool.request()
+          .input('userId', sql.Int, userId)
+          .input('shiftDate', sql.Date, currentDate)
+          .query('SELECT * FROM Shifts WHERE userId = @userId AND shiftDate = @shiftDate');
+        
+        if (existingShift.recordset.length > 0) {
+          console.log(`[SHIFT] User ${userId} already has a shift on ${currentDate}, skipping...`);
+          continue;
+        }
+      }
+      
+      const codeResult = await pool.request().query("SELECT COUNT(*) as cnt FROM Shifts");
+      const count = codeResult.recordset[0].cnt;
+      const shiftCode = `CA${String(count + 1).padStart(3, '0')}`;
+      
+      await pool.request()
+        .input('code', sql.NVarChar, shiftCode)
+        .input('name', sql.NVarChar, name)
+        .input('startTime', sql.NVarChar, formattedStartTime)
+        .input('endTime', sql.NVarChar, formattedEndTime)
+        .input('isNight', sql.Bit, isNightShift || 0)
+        .input('isOT', sql.Bit, isOvertime || 0)
+        .input('targetId', sql.Int, targetId || null)
+        .input('userId', sql.Int, userId || null)
+        .input('shiftDate', sql.Date, currentDate)
+        .input('status', sql.NVarChar, status === 'confirmed' ? 'confirmed' : 'scheduled')
+        .query(`INSERT INTO Shifts (shiftCode, name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, status)
+                 VALUES (@code, @name, CAST(@startTime AS TIME), CAST(@endTime AS TIME), @isNight, @isOT, @targetId, @userId, @shiftDate, @status)`);
+      
+      // Get the full shift data to broadcast
+      const shiftResult = await pool.request()
+        .input('code', sql.NVarChar, shiftCode)
+        .query(`SELECT s.*, u.fullName, u.userCode, t.name as targetName 
+                FROM Shifts s 
+                LEFT JOIN Users u ON s.userId = u.id 
+                LEFT JOIN Targets t ON s.targetId = t.id 
+                WHERE s.shiftCode = @code`);
+      const newShift = shiftResult.recordset[0];
+      if (newShift) {
+        broadcastEvent('shift:created', newShift);
+      }
+      
+      if (userId) {
+        const notifInsert = await pool.request()
+          .input('title', sql.NVarChar, 'Ca làm mới')
+          .input('msg', sql.NVarChar, `Bạn được phân ca ${name} vào ngày ${currentDate}`)
+          .input('type', sql.NVarChar, 'shift')
+          .input('userId', sql.Int, userId)
+          .query(`INSERT INTO Notifications (title, message, type, userId, isRead) VALUES (@title, @msg, @type, @userId, 0);
+                  SELECT SCOPE_IDENTITY() as id;`);
+        const notifId = notifInsert.recordset[0]?.id;
+        const notifResult = await pool.request().input('notifId', sql.Int, notifId).query('SELECT * FROM Notifications WHERE id = @notifId');
+        if (notifResult.recordset[0]) {
+          broadcastEvent('notification:new', notifResult.recordset[0]);
+        }
       }
     }
     
@@ -2767,6 +3162,27 @@ app.delete('/api/admin/shifts/:id', authMiddleware, adminOrLeaderMiddleware, asy
     await pool.request().input('id', sql.Int, shiftId).query('DELETE FROM Shifts WHERE id = @id');
     broadcastEvent('shift:deleted', { id: shiftId });
     res.json({ message: 'Xóa ca làm thành công' });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete('/api/admin/shifts/user/:userId/month/:monthYear', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const { userId, monthYear } = req.params;
+    const [month, year] = String(monthYear).split('/');
+    const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
+    const endDate = `${year}-${String(parseInt(month) + 1).padStart(2, '0')}-01`;
+    
+    const pool = await getPool();
+    const deleteResult = await pool.request()
+      .input('userId', sql.Int, parseInt(userId, 10))
+      .input('startDate', sql.Date, startDate)
+      .input('endDate', sql.Date, endDate)
+      .query('DELETE FROM Shifts WHERE userId = @userId AND shiftDate >= @startDate AND shiftDate < @endDate');
+    
+    res.json({ message: `Đã xóa ${deleteResult.rowsAffected[0]} ca làm` });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });

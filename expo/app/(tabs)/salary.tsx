@@ -3,69 +3,164 @@ import { API } from "@/constants/api";
 import { useAuth } from "@/providers/AuthProvider";
 import { useFocusEffect } from "expo-router";
 import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator } from "react-native";
-import { Wallet, Clock, TrendingUp, TrendingDown, Calendar } from "lucide-react-native";
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, Platform, Image } from "react-native";
+import { Wallet, Calendar, CheckCircle, XCircle, MapPin, ChevronLeft } from "lucide-react-native";
+import TapImage from "@/components/TapImage";
+import { formatVietnamTime, getValidImageUri, getVietnamDateKey } from "@/utils/helpers";
+
+interface CheckInFromAPI {
+  id: number;
+  userId: number;
+  checkType: string;
+  latitude: number;
+  longitude: number;
+  checkTime: string;
+  photoUri: string | null;
+}
 
 interface PayrollRow {
   id: number;
   monthYear: string;
-  totalHours: number;
-  normalHours: number;
-  otHours: number;
-  nightHours: number;
-  lateMinutes: number;
-  earlyMinutes: number;
-  baseSalary: number;
-  otSalary: number;
-  nightSalary: number;
-  bonus?: number;
-  deduction?: number;
+  basicSalaryFixed: number;
+  standardWorkDays: number;
+  actualWorkDays: number;
+  allowedLeaveDays: number;
+  unapprovedLeaveDays: number;
+  allowance: number;
+  nightShiftAllowance: number;
+  attendanceBonus: number;
+  overtimePay: number;
+  lateDeduction: number;
+  unapprovedLeaveDeduction: number;
   totalSalary: number;
   status: string;
+  lateMinutes: number;
+  otHours: number;
+}
+
+interface DayData {
+  date: string;
+  checkIns: CheckInFromAPI[];
+  status: "checked-in" | "absent";
 }
 
 export default function SalaryScreen() {
   const { user } = useAuth();
+  const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1);
+  const [currentYear, setCurrentYear] = useState(new Date().getFullYear());
   const [overview, setOverview] = useState<PayrollRow | null>(null);
-  const [history, setHistory] = useState<PayrollRow[]>([]);
+  const [checkIns, setCheckIns] = useState<CheckInFromAPI[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
-  const fetchSalary = useCallback(async () => {
+  const monthYear = `${String(currentMonth).padStart(2, '0')}/${currentYear}`;
+
+  const fetchData = useCallback(async () => {
+    if (!user?.id) return;
+    setIsLoading(true);
     try {
-      setIsLoading(true);
-      const [ovRes, detailRes] = await Promise.all([
-        fetch(API.SALARY.OVERVIEW, { headers: { Authorization: `Bearer ${user?.token}` } }),
-        fetch(API.SALARY.DETAIL, { headers: { Authorization: `Bearer ${user?.token}` } }),
-      ]);
-      if (ovRes.ok) setOverview((await ovRes.json()) || null);
-      if (detailRes.ok) setHistory((await detailRes.json()) || []);
-    } catch (e) {
+      console.log("📡 [SALARY FRONTEND] Fetching overview for month:", monthYear);
+      const overviewRes = await fetch(`${API.SALARY.OVERVIEW}?month=${encodeURIComponent(monthYear)}`, {
+        headers: { Authorization: `Bearer ${user.token}` },
+      });
+      if (overviewRes.ok) {
+        const overviewData = await overviewRes.json();
+        console.log("📡 [SALARY FRONTEND] Overview response:", overviewData);
+        setOverview(overviewData);
+      } else {
+        console.log("📡 [SALARY FRONTEND] Overview not found (404)");
+        setOverview(null);
+      }
+      
+      console.log("📡 [SALARY FRONTEND] Fetching check-ins for month:", monthYear);
+      const checkInRes = await fetch(`${API.CHECK_IN.HISTORY}?monthYear=${encodeURIComponent(monthYear)}`, {
+        headers: { Authorization: `Bearer ${user.token}` },
+      });
+      
+      if (checkInRes.ok) {
+        const data = await checkInRes.json();
+        if (Array.isArray(data)) {
+          setCheckIns(data);
+        } else {
+          setCheckIns(data.checkIns || []);
+        }
+      }
+    } catch (err) {
+      console.error("❌ [SALARY FRONTEND] Error fetching data:", err);
     } finally {
       setIsLoading(false);
     }
-  }, [user?.token]);
+  }, [user?.id, user?.token, monthYear]);
 
   useFocusEffect(
     useCallback(() => {
-      fetchSalary();
-    }, [fetchSalary])
+      fetchData();
+    }, [fetchData])
   );
 
-  const monthLabel = overview?.monthYear || `${String(new Date().getMonth() + 1).padStart(2, "0")}/${new Date().getFullYear()}`;
-  const totalSalary = overview?.totalSalary || 0;
-  const totalHours = overview?.totalHours || 0;
-  const normalHours = overview?.normalHours || 0;
-  const otHours = overview?.otHours || 0;
-  const nightHours = overview?.nightHours || 0;
-  const lateMinutes = overview?.lateMinutes || 0;
-  const earlyMinutes = overview?.earlyMinutes || 0;
-  const avgRate = totalHours > 0 ? Math.round((overview?.baseSalary || 0) / totalHours) : 0;
+  const generateDays = (): DayData[] => {
+    const daysInMonth = new Date(currentYear, currentMonth, 0).getDate();
+    const days: DayData[] = [];
+
+    for (let i = 1; i <= daysInMonth; i++) {
+      const dateStr = `${currentYear}-${String(currentMonth).padStart(2, "0")}-${String(i).padStart(2, "0")}`;
+      const dayCheckIns = checkIns.filter((ci) => getVietnamDateKey(ci.checkTime) === dateStr);
+
+      let status: DayData["status"] = "absent";
+      if (dayCheckIns.length > 0) {
+        status = "checked-in";
+      }
+
+      days.push({ date: dateStr, checkIns: dayCheckIns, status });
+    }
+    return days;
+  };
+
+  const days = generateDays();
+
+  const getDayStyle = (status: DayData["status"]) => {
+    switch (status) {
+      case "checked-in":
+        return { bg: "#10B98120", border: "#10B981", icon: CheckCircle, iconColor: "#10B981", label: "Đi làm" };
+      default:
+        return { bg: "transparent", border: Colors.border, icon: XCircle, iconColor: Colors.textMuted, label: "" };
+    }
+  };
+
+  const previousMonth = () => {
+    if (currentMonth === 1) {
+      setCurrentMonth(12);
+      setCurrentYear((y) => y - 1);
+    } else setCurrentMonth((m) => m - 1);
+  };
+
+  const nextMonth = () => {
+    if (currentMonth === 12) {
+      setCurrentMonth(1);
+      setCurrentYear((y) => y + 1);
+    } else setCurrentMonth((m) => m + 1);
+  };
+
+  const getFirstDayOfMonth = () => new Date(currentYear, currentMonth - 1, 1).getDay();
+
+  const totalSalary = overview?.totalSalary ?? 0;
+  const basicSalaryFixed = overview?.basicSalaryFixed ?? 0;
+  const standardWorkDays = overview?.standardWorkDays ?? 26;
+  const actualWorkDays = overview?.actualWorkDays ?? 0;
+  const unapprovedLeaveDays = overview?.unapprovedLeaveDays ?? 0;
+  const allowance = overview?.allowance ?? 0;
+  const nightShiftAllowance = overview?.nightShiftAllowance ?? 0;
+  const attendanceBonus = overview?.attendanceBonus ?? 0;
+  const overtimePay = overview?.overtimePay ?? 0;
+  const lateDeduction = overview?.lateDeduction ?? 0;
+  const unapprovedLeaveDeduction = overview?.unapprovedLeaveDeduction ?? 0;
+  const lateMinutes = overview?.lateMinutes ?? 0;
+  const otHours = overview?.otHours ?? 0;
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Bảng lương</Text>
-        <Text style={styles.headerSubtitle}>Tháng {monthLabel}</Text>
+        <Text style={styles.headerSubtitle}>Tháng {monthYear}</Text>
       </View>
 
       <View style={styles.overviewCard}>
@@ -76,10 +171,6 @@ export default function SalaryScreen() {
         <Text style={styles.salaryAmount}>
           {totalSalary.toLocaleString("vi-VN")} <Text style={styles.currency}>VNĐ</Text>
         </Text>
-        <View style={styles.rateRow}>
-          <Text style={styles.rateLabel}>Đơn giá giờ:</Text>
-          <Text style={styles.rateValue}>{avgRate.toLocaleString("vi-VN")}đ/h</Text>
-        </View>
       </View>
 
       {isLoading && (
@@ -89,61 +180,158 @@ export default function SalaryScreen() {
         </View>
       )}
 
-      <View style={styles.statsGrid}>
-        <View style={styles.statCard}>
-          <Clock size={18} color={Colors.secondary} />
-          <Text style={styles.statValue}>{totalHours}h</Text>
-          <Text style={styles.statLabelSmall}>Tổng giờ</Text>
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Thông tin công</Text>
+        <View style={styles.detailRow}>
+          <Text style={styles.detailLabel}>Công chuẩn</Text>
+          <Text style={styles.detailValue}>{standardWorkDays} công</Text>
         </View>
-        <View style={styles.statCard}>
-          <TrendingUp size={18} color={Colors.success} />
-          <Text style={styles.statValue}>{otHours}h</Text>
-          <Text style={styles.statLabelSmall}>Tăng ca</Text>
+        <View style={styles.detailRow}>
+          <Text style={styles.detailLabel}>Ngày đi làm thực tế</Text>
+          <Text style={styles.detailValue}>{actualWorkDays} công</Text>
         </View>
-        <View style={styles.statCard}>
-          <TrendingDown size={18} color={Colors.warning} />
-          <Text style={styles.statValue}>{lateMinutes}p</Text>
-          <Text style={styles.statLabelSmall}>Đi trễ</Text>
+        <View style={styles.detailRow}>
+          <Text style={styles.detailLabel}>Ngày nghỉ ngoài quy định</Text>
+          <Text style={[styles.detailValue, styles.negative]}>{unapprovedLeaveDays} ngày</Text>
+        </View>
+        <View style={styles.detailRow}>
+          <Text style={styles.detailLabel}>Số phút đi trễ</Text>
+          <Text style={[styles.detailValue, styles.negative]}>{lateMinutes} phút</Text>
+        </View>
+        <View style={styles.detailRow}>
+          <Text style={styles.detailLabel}>Số giờ tăng ca</Text>
+          <Text style={[styles.detailValue, styles.positive]}>{otHours} giờ</Text>
         </View>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Chi tiết giờ làm</Text>
+        <Text style={styles.sectionTitle}>Thành tiền</Text>
         <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>Giờ làm thường</Text>
-          <Text style={styles.detailValue}>{normalHours} giờ</Text>
+          <Text style={styles.detailLabel}>Lương cứng</Text>
+          <Text style={styles.detailValue}>{basicSalaryFixed.toLocaleString("vi-VN")}đ</Text>
         </View>
         <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>Tăng ca (OT)</Text>
-          <Text style={styles.detailValue}>{otHours} giờ</Text>
+          <Text style={styles.detailLabel}>Phụ cấp</Text>
+          <Text style={[styles.detailValue, styles.positive]}>{allowance.toLocaleString("vi-VN")}đ</Text>
         </View>
+        {nightShiftAllowance > 0 && (
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Phụ cấp ca đêm</Text>
+            <Text style={[styles.detailValue, styles.positive]}>{nightShiftAllowance.toLocaleString("vi-VN")}đ</Text>
+          </View>
+        )}
+        {attendanceBonus > 0 && (
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Chuyên cần</Text>
+            <Text style={[styles.detailValue, styles.positive]}>{attendanceBonus.toLocaleString("vi-VN")}đ</Text>
+          </View>
+        )}
         <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>Ca đêm</Text>
-          <Text style={styles.detailValue}>{nightHours} giờ</Text>
+          <Text style={styles.detailLabel}>Tăng ca</Text>
+          <Text style={[styles.detailValue, styles.positive]}>{overtimePay.toLocaleString("vi-VN")}đ</Text>
         </View>
         <View style={styles.divider} />
         <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>Trừ đi trễ</Text>
-          <Text style={[styles.detailValue, styles.negative]}>-{lateMinutes} phút</Text>
+          <Text style={styles.detailLabel}>Phạt đi trễ</Text>
+          <Text style={[styles.detailValue, styles.negative]}>-{lateDeduction.toLocaleString("vi-VN")}đ</Text>
         </View>
-        <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>Trừ về sớm</Text>
-          <Text style={[styles.detailValue, styles.negative]}>-{earlyMinutes} phút</Text>
-        </View>
+        {unapprovedLeaveDeduction > 0 && (
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Phạt nghỉ ngoài quy định</Text>
+            <Text style={[styles.detailValue, styles.negative]}>-{unapprovedLeaveDeduction.toLocaleString("vi-VN")}đ</Text>
+          </View>
+        )}
+      </View>
+
+      <View style={styles.monthSelector}>
+        <TouchableOpacity style={styles.monthBtn} onPress={previousMonth}>
+          <ChevronLeft size={20} color={Colors.text} />
+        </TouchableOpacity>
+        <Text style={styles.monthText}>Tháng {currentMonth}/{currentYear}</Text>
+        <TouchableOpacity style={styles.monthBtn} onPress={nextMonth}>
+          <ChevronLeft size={20} color={Colors.text} style={{ transform: [{ rotate: "180deg" }] }} />
+        </TouchableOpacity>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Lịch sử lương</Text>
-        {history.slice(0, 6).map((item) => (
-          <View key={item.id} style={styles.historyRow}>
-            <View style={styles.historyDate}>
-              <Calendar size={14} color={Colors.secondary} />
-              <Text style={styles.historyDateText}>{item.monthYear}</Text>
-            </View>
-            <Text style={styles.historyTime}>{item.totalHours}h · OT {item.otHours}h</Text>
-            <Text style={styles.historyHours}>{(item.totalSalary || 0).toLocaleString("vi-VN")}đ</Text>
+        <Text style={styles.sectionTitle}>Bảng chấm công</Text>
+        
+        <View style={styles.weekHeader}>
+          {["CN", "T2", "T3", "T4", "T5", "T6", "T7"].map((d, i) => (
+            <Text key={`weekday-${i}`} style={styles.weekDay}>{d}</Text>
+          ))}
+        </View>
+
+        <View style={styles.daysGrid}>
+          {Array(getFirstDayOfMonth())
+            .fill(null)
+            .map((_, index) => (
+              <View key={`empty-cell-${index}`} style={[styles.dayCell, { opacity: 0 }]} />
+            ))}
+
+          {days.map((day) => {
+            const style = getDayStyle(day.status);
+            const Icon = style.icon;
+            const dayNumber = parseInt(day.date.split("-")[2], 10);
+            const checkIn = day.checkIns.find((ci) => ci.checkType === "checkin");
+            const checkOut = day.checkIns.find((ci) => ci.checkType === "checkout");
+
+            return (
+              <View
+                key={`day-${day.date}`}
+                style={[styles.dayCell, { backgroundColor: style.bg, borderColor: style.border }]}
+              >
+                <Text style={styles.dayNumber}>{dayNumber}</Text>
+                <Icon size={16} color={style.iconColor} />
+                {checkIn ? <Text style={styles.dayTime}>{formatVietnamTime(checkIn.checkTime, "short")}</Text> : null}
+                {checkOut ? (
+                  <Text style={[styles.dayTime, { color: Colors.danger }]}>{formatVietnamTime(checkOut.checkTime, "short")}</Text>
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+
+        <View style={styles.legend}>
+          <View style={styles.legendItem}>
+            <CheckCircle size={16} color="#10B981" />
+            <Text style={styles.legendText}>Đi làm</Text>
           </View>
-        ))}
+          <View style={styles.legendItem}>
+            <XCircle size={16} color={Colors.textMuted} />
+            <Text style={styles.legendText}>Vắng</Text>
+          </View>
+        </View>
+
+        <Text style={styles.sectionTitle}>Chi tiết chấm công</Text>
+        {checkIns.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <Text style={styles.emptyText}>Chưa có dữ liệu cho tháng {currentMonth}/{currentYear}</Text>
+          </View>
+        ) : (
+          checkIns.map((ci) => {
+            const imageUri = getValidImageUri(ci.photoUri);
+            return (
+              <View key={`checkin-${ci.id}`} style={styles.detailCard}>
+                <View style={styles.detailHeader}>
+                  <View style={[styles.typeBadge, ci.checkType === "checkin" ? styles.checkInBadge : styles.checkOutBadge]}>
+                    <Text style={styles.typeText}>{ci.checkType === "checkin" ? "Vào ca" : "Ra ca"}</Text>
+                  </View>
+                  <Text style={styles.detailDate}>{formatVietnamTime(ci.checkTime)}</Text>
+                </View>
+                <View style={styles.detailInfo}>
+                  <MapPin size={14} color={Colors.textMuted} />
+                  <Text style={styles.detailLocation}>
+                    {ci.latitude.toFixed(6)}, {ci.longitude.toFixed(6)}
+                  </Text>
+                </View>
+                {imageUri ? (
+                  <TapImage uri={ci.photoUri} style={styles.checkInPhoto} showZoomHint label="Ảnh chấm công" />
+                ) : null}
+              </View>
+            );
+          })
+        )}
       </View>
 
       <Text style={styles.disclaimer}>
@@ -207,46 +395,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: Colors.textMuted,
   },
-  rateRow: {
-    flexDirection: "row",
-    gap: 6,
-    marginTop: 8,
-  },
-  rateLabel: {
-    fontSize: 13,
-    color: Colors.textMuted,
-  },
-  rateValue: {
-    fontSize: 13,
-    color: Colors.text,
-    fontWeight: "700" as const,
-  },
-  statsGrid: {
-    flexDirection: "row",
-    gap: 10,
-    marginHorizontal: 16,
-    marginBottom: 16,
-  },
-  statCard: {
-    flex: 1,
-    backgroundColor: Colors.surface,
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  statValue: {
-    fontSize: 18,
-    fontWeight: "800" as const,
-    color: Colors.text,
-    marginTop: 6,
-  },
-  statLabelSmall: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    marginTop: 2,
-  },
   section: {
     marginHorizontal: 16,
     marginBottom: 16,
@@ -279,43 +427,75 @@ const styles = StyleSheet.create({
   negative: {
     color: Colors.danger,
   },
+  positive: {
+    color: Colors.success,
+  },
   divider: {
     height: 1,
     backgroundColor: Colors.border,
     marginVertical: 8,
   },
-  historyRow: {
+  monthSelector: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
+    justifyContent: "center",
+    gap: 16,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
   },
-  historyDate: {
-    flexDirection: "row",
+  monthBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: Colors.primary,
+    borderWidth: 1,
+    borderColor: Colors.border,
     alignItems: "center",
-    gap: 6,
-    width: 70,
+    justifyContent: "center",
   },
-  historyDateText: {
-    fontSize: 13,
-    color: Colors.text,
-    fontWeight: "600" as const,
+  monthText: { fontSize: 16, fontWeight: "700" as const, color: Colors.text },
+  weekHeader: { flexDirection: "row", marginBottom: 8 },
+  weekDay: { width: "14.28%", textAlign: "center", fontSize: 12, fontWeight: "600" as const, color: Colors.textMuted },
+  daysGrid: { flexDirection: "row", flexWrap: "wrap" },
+  dayCell: {
+    width: "14.28%",
+    aspectRatio: 1,
+    padding: 4,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 2,
   },
-  historyTime: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    flex: 1,
-    textAlign: "center",
+  dayNumber: { fontSize: 12, fontWeight: "700" as const, color: Colors.text },
+  dayTime: { fontSize: 8, color: Colors.textMuted },
+  legend: { flexDirection: "row", justifyContent: "center", flexWrap: "wrap", gap: 16, marginTop: 20, marginBottom: 20 },
+  legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
+  legendText: { fontSize: 12, color: Colors.textMuted },
+  emptyContainer: { padding: 32, alignItems: "center" },
+  emptyText: { color: Colors.textMuted, marginTop: 12, textAlign: "center" },
+  detailCard: {
+    backgroundColor: Colors.primary,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
   },
-  historyHours: {
-    fontSize: 13,
-    color: Colors.secondary,
-    fontWeight: "700" as const,
-    width: 60,
-    textAlign: "right",
-  },
+  detailHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
+  typeBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
+  checkInBadge: { backgroundColor: "rgba(16,185,129,0.15)" },
+  checkOutBadge: { backgroundColor: "rgba(239,68,68,0.15)" },
+  typeText: { fontSize: 11, fontWeight: "700" as const, color: Colors.text },
+  detailDate: { fontSize: 12, color: Colors.textMuted, fontWeight: "600" as const },
+  detailInfo: { flexDirection: "row", alignItems: "center", gap: 6 },
+  detailLocation: { fontSize: 12, color: Colors.textMuted },
+  checkInPhoto: { width: "100%", height: 200, borderRadius: 12, marginTop: 12 },
   disclaimer: {
     fontSize: 12,
     color: Colors.textMuted,

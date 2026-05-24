@@ -43,7 +43,7 @@ export const API = {
     CREATE: `${BASE_URL}/checkin`,
     TODAY_STATUS: `${BASE_URL}/checkin/today-status`,
     HISTORY: `${BASE_URL}/checkin/history`,
-    HISTORY_BY_USER: (userId: number) => `${BASE_URL}/checkin/history/${userId}`,
+    HISTORY_BY_USER: (userId: number | string) => `${BASE_URL}/checkin/history/${userId}`,
     OFFLINE_SYNC: `${BASE_URL}/checkin/sync`,
   },
   FACE: {

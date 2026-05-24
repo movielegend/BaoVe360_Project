@@ -12,7 +12,7 @@ import {
   Platform,
   Image,
 } from "react-native";
-import { ChevronLeft, Calendar, CheckCircle, Clock, XCircle, MapPin, User } from "lucide-react-native";
+import { ChevronLeft, Calendar, CheckCircle, XCircle, MapPin, User } from "lucide-react-native";
 import { API } from "@/constants/api";
 import { useAuth } from "@/providers/AuthProvider";
 import TapImage from "@/components/TapImage";
@@ -29,15 +29,10 @@ interface CheckInFromAPI {
   photoUri: string | null;
 }
 
-interface TimesheetResponse {
-  checkIns: CheckInFromAPI[];
-  approvedLeaveDates: string[];
-}
-
 interface DayData {
   date: string;
   checkIns: CheckInFromAPI[];
-  status: "checked-in" | "absent" | "leave";
+  status: "checked-in" | "absent";
 }
 
 export default function AdminTimesheetScreen() {
@@ -47,10 +42,9 @@ export default function AdminTimesheetScreen() {
   const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1);
   const [currentYear, setCurrentYear] = useState(new Date().getFullYear());
   const [checkIns, setCheckIns] = useState<CheckInFromAPI[]>([]);
-  const [approvedLeaveDates, setApprovedLeaveDates] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const monthYear = `${currentMonth}/${currentYear}`;
+  const monthYear = `${String(currentMonth).padStart(2, '0')}/${currentYear}`;
   const userId = params.id ? parseInt(params.id as string, 10) : null;
 
   const fetchCheckIns = async () => {
@@ -63,13 +57,11 @@ export default function AdminTimesheetScreen() {
       });
 
       if (response.ok) {
-        const data: TimesheetResponse | CheckInFromAPI[] = await response.json();
+        const data = await response.json();
         if (Array.isArray(data)) {
           setCheckIns(data);
-          setApprovedLeaveDates([]);
         } else {
           setCheckIns(data.checkIns || []);
-          setApprovedLeaveDates(data.approvedLeaveDates || []);
         }
       }
     } catch (e) {
@@ -88,7 +80,6 @@ export default function AdminTimesheetScreen() {
 
   const generateDays = (): DayData[] => {
     const daysInMonth = new Date(currentYear, currentMonth, 0).getDate();
-    const leaveSet = new Set(approvedLeaveDates.map((d) => d.slice(0, 10)));
     const days: DayData[] = [];
 
     for (let i = 1; i <= daysInMonth; i++) {
@@ -96,9 +87,7 @@ export default function AdminTimesheetScreen() {
       const dayCheckIns = checkIns.filter((ci) => getVietnamDateKey(ci.checkTime) === dateStr);
 
       let status: DayData["status"] = "absent";
-      if (leaveSet.has(dateStr)) {
-        status = "leave";
-      } else if (dayCheckIns.length > 0) {
+      if (dayCheckIns.length > 0) {
         status = "checked-in";
       }
 
@@ -113,8 +102,6 @@ export default function AdminTimesheetScreen() {
     switch (status) {
       case "checked-in":
         return { bg: "#10B98120", border: "#10B981", icon: CheckCircle, iconColor: "#10B981", label: "Đi làm" };
-      case "leave":
-        return { bg: "#F59E0B20", border: "#F59E0B", icon: Clock, iconColor: "#F59E0B", label: "Nghỉ" };
       default:
         return { bg: "transparent", border: Colors.border, icon: XCircle, iconColor: Colors.textMuted, label: "" };
     }
@@ -194,9 +181,6 @@ export default function AdminTimesheetScreen() {
                   >
                     <Text style={styles.dayNumber}>{dayNumber}</Text>
                     <Icon size={16} color={style.iconColor} />
-                    {day.status === "leave" ? (
-                      <Text style={[styles.dayTag, { color: style.iconColor }]}>NP</Text>
-                    ) : null}
                     {checkIn ? <Text style={styles.dayTime}>{formatVietnamTime(checkIn.checkTime, "short")}</Text> : null}
                     {checkOut ? (
                       <Text style={[styles.dayTime, { color: Colors.danger }]}>{formatVietnamTime(checkOut.checkTime, "short")}</Text>
@@ -212,52 +196,40 @@ export default function AdminTimesheetScreen() {
                 <Text style={styles.legendText}>Đi làm</Text>
               </View>
               <View style={styles.legendItem}>
-                <Clock size={16} color="#F59E0B" />
-                <Text style={styles.legendText}>Nghỉ phép (đã duyệt)</Text>
-              </View>
-              <View style={styles.legendItem}>
                 <XCircle size={16} color={Colors.textMuted} />
                 <Text style={styles.legendText}>Vắng</Text>
               </View>
             </View>
 
             <Text style={styles.sectionTitle}>Chi tiết chấm công</Text>
-            {checkIns.length === 0 && approvedLeaveDates.length === 0 ? (
+            {checkIns.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <User size={36} color={Colors.textMuted} />
                 <Text style={styles.emptyText}>Chưa có dữ liệu cho tháng {currentMonth}/{currentYear}</Text>
               </View>
             ) : (
-              <>
-                {approvedLeaveDates.map((d) => (
-                  <View key={`leave-${d}`} style={[styles.detailCard, { borderColor: "#F59E0B" }]}>
-                    <Text style={styles.leaveTitle}>Nghỉ phép đã duyệt</Text>
-                    <Text style={styles.detailDate}>Ngày {formatDateKeyDisplay(d)}</Text>
-                  </View>
-                ))}
-                {checkIns.map((ci) => {
-                  const imageUri = getValidImageUri(ci.photoUri);
-                  return (
-                    <View key={`checkin-${ci.id}`} style={styles.detailCard}>
-                      <View style={styles.detailHeader}>
-                        <View style={[styles.typeBadge, ci.checkType === "checkin" ? styles.checkInBadge : styles.checkOutBadge]}>
-                          <Text style={styles.typeText}>{ci.checkType === "checkin" ? "Vào ca" : "Ra ca"}</Text>
-                        </View>
-                        <Text style={styles.detailDate}>{formatVietnamTime(ci.checkTime)}</Text>
+              checkIns.map((ci) => {
+                const imageUri = getValidImageUri(ci.photoUri);
+                return (
+                  <View key={`checkin-${ci.id}`} style={styles.detailCard}>
+                    <View style={styles.detailHeader}>
+                      <View style={[styles.typeBadge, ci.checkType === "checkin" ? styles.checkInBadge : styles.checkOutBadge]}>
+                        <Text style={styles.typeText}>{ci.checkType === "checkin" ? "Vào ca" : "Ra ca"}</Text>
                       </View>
-                      <View style={styles.detailInfo}>
-                        <MapPin size={14} color={Colors.textMuted} />
-                        <Text style={styles.detailLocation}>
-                          {ci.latitude.toFixed(6)}, {ci.longitude.toFixed(6)}
-                        </Text>
-                      </View>
-                      {imageUri ? (
-                        <TapImage uri={ci.photoUri} style={styles.checkInPhoto} showZoomHint label="Ảnh chấm công" />
-                      ) : null}
+                      <Text style={styles.detailDate}>{formatVietnamTime(ci.checkTime)}</Text>
                     </View>
-                  );
-                })}
-              </>
+                    <View style={styles.detailInfo}>
+                      <MapPin size={14} color={Colors.textMuted} />
+                      <Text style={styles.detailLocation}>
+                        {ci.latitude.toFixed(6)}, {ci.longitude.toFixed(6)}
+                      </Text>
+                    </View>
+                    {imageUri ? (
+                      <TapImage uri={ci.photoUri} style={styles.checkInPhoto} showZoomHint label="Ảnh chấm công" />
+                    ) : null}
+                  </View>
+                );
+              })
             )}
           </>
         )}
@@ -315,7 +287,6 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   dayNumber: { fontSize: 12, fontWeight: "700" as const, color: Colors.text },
-  dayTag: { fontSize: 8, fontWeight: "800" as const },
   dayTime: { fontSize: 8, color: Colors.textMuted },
   legend: { flexDirection: "row", justifyContent: "center", flexWrap: "wrap", gap: 16, marginTop: 20, marginBottom: 20 },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },

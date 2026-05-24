@@ -41,6 +41,28 @@ interface CheckInData {
   distanceMeters?: number;
 }
 
+interface RequestData {
+  id: number;
+  userId: number;
+  requestType: "leave" | "swap" | "ot";
+  title: string | null;
+  description: string | null;
+  requestDate: string | null;
+  status: "pending" | "approved" | "rejected";
+  createdAt?: string | null;
+}
+
+interface EquipmentData {
+  id: number;
+  equipmentCode: string;
+  name: string;
+  categoryName?: string | null;
+  imageUrl?: string | null;
+  status?: string;
+  assignedToName?: string | null;
+  conditionNote?: string | null;
+}
+
 interface UseRealtimeDataOptions {
   onShiftCreated?: (shift: ShiftData) => void;
   onShiftUpdated?: (shift: ShiftData) => void;
@@ -49,6 +71,11 @@ interface UseRealtimeDataOptions {
   onTargetUpdated?: (target: TargetData) => void;
   onTargetDeleted?: (data: { id: number }) => void;
   onCheckInNew?: (checkIn: CheckInData) => void;
+  onRequestCreated?: (request: RequestData) => void;
+  onRequestUpdated?: (request: RequestData) => void;
+  onEquipmentCreated?: (equipment: EquipmentData) => void;
+  onEquipmentUpdated?: (equipment: EquipmentData) => void;
+  onEquipmentDeleted?: (data: { id: number }) => void;
 }
 
 export const useRealtimeData = (options: UseRealtimeDataOptions = {}) => {
@@ -62,6 +89,11 @@ export const useRealtimeData = (options: UseRealtimeDataOptions = {}) => {
     onTargetUpdated,
     onTargetDeleted,
     onCheckInNew,
+    onRequestCreated,
+    onRequestUpdated,
+    onEquipmentCreated,
+    onEquipmentUpdated,
+    onEquipmentDeleted,
   } = options;
 
   useEffect(() => {
@@ -102,6 +134,31 @@ export const useRealtimeData = (options: UseRealtimeDataOptions = {}) => {
       onCheckInNew?.(checkIn);
     };
 
+    const handleRequestCreated = (request: RequestData) => {
+      console.log('📡 Realtime: request:created', request);
+      onRequestCreated?.(request);
+    };
+
+    const handleRequestUpdated = (request: RequestData) => {
+      console.log('📡 Realtime: request:updated', request);
+      onRequestUpdated?.(request);
+    };
+
+    const handleEquipmentCreated = (equipment: EquipmentData) => {
+      console.log('📡 Realtime: equipment:created', equipment);
+      onEquipmentCreated?.(equipment);
+    };
+
+    const handleEquipmentUpdated = (equipment: EquipmentData) => {
+      console.log('📡 Realtime: equipment:updated', equipment);
+      onEquipmentUpdated?.(equipment);
+    };
+
+    const handleEquipmentDeleted = (data: { id: number }) => {
+      console.log('📡 Realtime: equipment:deleted', data);
+      onEquipmentDeleted?.(data);
+    };
+
     socket.on('shift:created', handleShiftCreated);
     socket.on('shift:updated', handleShiftUpdated);
     socket.on('shift:deleted', handleShiftDeleted);
@@ -109,6 +166,11 @@ export const useRealtimeData = (options: UseRealtimeDataOptions = {}) => {
     socket.on('target:updated', handleTargetUpdated);
     socket.on('target:deleted', handleTargetDeleted);
     socket.on('checkin:new', handleCheckInNew);
+    socket.on('request:created', handleRequestCreated);
+    socket.on('request:updated', handleRequestUpdated);
+    socket.on('equipment:created', handleEquipmentCreated);
+    socket.on('equipment:updated', handleEquipmentUpdated);
+    socket.on('equipment:deleted', handleEquipmentDeleted);
 
     return () => {
       socket.off('shift:created', handleShiftCreated);
@@ -118,6 +180,11 @@ export const useRealtimeData = (options: UseRealtimeDataOptions = {}) => {
       socket.off('target:updated', handleTargetUpdated);
       socket.off('target:deleted', handleTargetDeleted);
       socket.off('checkin:new', handleCheckInNew);
+      socket.off('request:created', handleRequestCreated);
+      socket.off('request:updated', handleRequestUpdated);
+      socket.off('equipment:created', handleEquipmentCreated);
+      socket.off('equipment:updated', handleEquipmentUpdated);
+      socket.off('equipment:deleted', handleEquipmentDeleted);
     };
   }, [
     socket,
@@ -128,6 +195,11 @@ export const useRealtimeData = (options: UseRealtimeDataOptions = {}) => {
     onTargetUpdated,
     onTargetDeleted,
     onCheckInNew,
+    onRequestCreated,
+    onRequestUpdated,
+    onEquipmentCreated,
+    onEquipmentUpdated,
+    onEquipmentDeleted,
   ]);
 
   return { isConnected };

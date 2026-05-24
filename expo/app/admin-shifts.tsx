@@ -2,6 +2,7 @@ import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter, useFocusEffect } from "expo-router";
 import React, { useState, useCallback } from "react";
+import { useRealtimeData } from "@/hooks/useRealtimeData";
 import {
   View,
   Text,
@@ -90,10 +91,11 @@ export default function AdminShiftsScreen() {
   const [users, setUsers] = useState<EmployeeFromAPI[]>([]);
   const [targets, setTargets] = useState<TargetFromAPI[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [selectedDate, setSelectedDate] = useState(getVietnamTodayKey());
+  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
+  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ShiftFromAPI | null>(null);
-    const [form, setForm] = useState({
+  const [form, setForm] = useState({
     name: "",
     startTime: "06:00",
     endTime: "14:00",
@@ -101,18 +103,16 @@ export default function AdminShiftsScreen() {
     isOvertime: false,
     targetId: null as number | null,
     userId: null as number | null,
-    shiftDate: getVietnamTodayKey(),
     status: "scheduled" as "scheduled" | "confirmed",
   });
   const [isSaving, setIsSaving] = useState(false);
-  const [listCalendarVisible, setListCalendarVisible] = useState(false);
-  const [formCalendarVisible, setFormCalendarVisible] = useState(false);
 
   const fetchData = useCallback(async () => {
     try {
       setIsLoading(true);
+      const monthYear = `${String(selectedMonth).padStart(2, '0')}/${selectedYear}`;
       const [shiftsRes, usersRes, targetsRes] = await Promise.all([
-        fetch(`${API.ADMIN.SHIFTS}?date=${selectedDate}`, {
+        fetch(`${API.ADMIN.SHIFTS}?monthYear=${monthYear}`, {
           headers: { "Authorization": `Bearer ${user?.token}` },
         }),
         fetch(API.ADMIN.USERS, {
@@ -139,14 +139,28 @@ export default function AdminShiftsScreen() {
     } finally {
       setIsLoading(false);
     }
-  }, [selectedDate, user?.token]);
+  }, [selectedMonth, selectedYear, user?.token]);
+
+  useRealtimeData({
+    onShiftCreated: (newShift) => {
+      setShifts(prev => {
+        const exists = prev.some(s => s.id === newShift.id);
+        if (exists) return prev;
+        return [newShift as ShiftFromAPI, ...prev];
+      });
+    },
+    onShiftUpdated: (updatedShift) => {
+      setShifts(prev => prev.map(s => s.id === updatedShift.id ? updatedShift as ShiftFromAPI : s));
+    },
+    onShiftDeleted: (data) => {
+      setShifts(prev => prev.filter(s => s.id !== data.id));
+    },
+  });
 
   useFocusEffect(
     useCallback(() => {
       if (!isAdmin && !isLeader) return;
       fetchData();
-      const poll = setInterval(fetchData, 12000);
-      return () => clearInterval(poll);
     }, [isAdmin, isLeader, fetchData])
   );
 
@@ -168,7 +182,6 @@ export default function AdminShiftsScreen() {
       isOvertime: false,
       targetId: null,
       userId: null,
-      shiftDate: selectedDate,
       status: "scheduled",
     });
     setCreating(true);
@@ -189,7 +202,6 @@ export default function AdminShiftsScreen() {
       isOvertime: s.isOvertime,
       targetId: s.targetId ? s.targetId : null,
       userId: s.userId,
-      shiftDate: parseShiftDateKey(s.shiftDate),
       status: s.status as "scheduled" | "confirmed",
     });
     setEditing(s);
@@ -197,24 +209,34 @@ export default function AdminShiftsScreen() {
   };
 
   const handleSave = async () => {
-    if (!form.name || !form.startTime || !form.endTime || !form.shiftDate) {
+    if (!form.name || !form.startTime || !form.endTime) {
       Alert.alert("Lỗi", "Vui lòng nhập đầy đủ thông tin");
+      return;
+    }
+    if (!form.userId) {
+      Alert.alert("Lỗi", "Vui lòng chọn nhân viên");
       return;
     }
     
     setIsSaving(true);
     try {
-      const url = editing ? API.ADMIN.SHIFT(editing.id) : API.ADMIN.SHIFTS;
-      const method = editing ? "PUT" : "POST";
+      const daysInMonth = new Date(selectedYear, selectedMonth, 0).getDate();
+      const shiftDates: string[] = [];
+      
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dateStr = `${selectedYear}-${String(selectedMonth).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+        shiftDates.push(dateStr);
+      }
       
       const payload = {
         ...form,
+        shiftDates,
       };
       
       console.log("Sending payload:", payload);
       
-      const response = await fetch(url, {
-        method,
+      const response = await fetch(API.ADMIN.SHIFTS, {
+        method: "POST",
         headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${user?.token}`,
@@ -223,8 +245,8 @@ export default function AdminShiftsScreen() {
       });
       
       if (response.ok) {
-        await notify({ title: editing ? "Cập nhật ca làm" : "Tạo ca làm", message: editing ? "Đã cập nhật ca làm thành công" : "Đã tạo ca làm thành công" });
-        Alert.alert("Thành công", editing ? "Cập nhật ca làm thành công" : "Tạo ca làm thành công");
+        await notify({ title: "Tạo ca làm", message: "Đã tạo ca làm cho toàn bộ tháng" });
+        Alert.alert("Thành công", "Đã tạo ca làm cho toàn bộ tháng");
         setCreating(false);
         setEditing(null);
         fetchData();
@@ -266,8 +288,23 @@ export default function AdminShiftsScreen() {
     ]);
   };
 
-  const previousDay = () => setSelectedDate(addDaysToDateKey(selectedDate, -1));
-  const nextDay = () => setSelectedDate(addDaysToDateKey(selectedDate, 1));
+  const previousMonth = () => {
+    if (selectedMonth === 1) {
+      setSelectedMonth(12);
+      setSelectedYear(selectedYear - 1);
+    } else {
+      setSelectedMonth(selectedMonth - 1);
+    }
+  };
+
+  const nextMonth = () => {
+    if (selectedMonth === 12) {
+      setSelectedMonth(1);
+      setSelectedYear(selectedYear + 1);
+    } else {
+      setSelectedMonth(selectedMonth + 1);
+    }
+  };
 
   return (
     <View style={styles.container}>
@@ -281,13 +318,11 @@ export default function AdminShiftsScreen() {
       </View>
 
       <View style={styles.dateSelector}>
-        <TouchableOpacity style={styles.dateBtn} onPress={previousDay}>
+        <TouchableOpacity style={styles.dateBtn} onPress={previousMonth}>
           <ChevronLeft size={20} color={Colors.text} />
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => setListCalendarVisible(true)}>
-          <Text style={styles.dateText}>{formatDateKeyDisplay(selectedDate)}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.dateBtn} onPress={nextDay}>
+        <Text style={styles.dateText}>Tháng {selectedMonth}/{selectedYear}</Text>
+        <TouchableOpacity style={styles.dateBtn} onPress={nextMonth}>
           <ChevronLeft size={20} color={Colors.text} style={{ transform: [{ rotate: "180deg" }] }} />
         </TouchableOpacity>
       </View>
@@ -344,7 +379,7 @@ export default function AdminShiftsScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>{editing ? "Sửa ca làm" : "Thêm ca làm"}</Text>
+              <Text style={styles.modalTitle}>Thêm ca làm</Text>
               <TouchableOpacity onPress={() => { setCreating(false); setEditing(null); }}><X size={22} color={Colors.text} /></TouchableOpacity>
             </View>
             <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
@@ -366,12 +401,6 @@ export default function AdminShiftsScreen() {
                 <Field label="Giờ bắt đầu" value={form.startTime} onChange={(v) => setForm({ ...form, startTime: v })} />
                 <Field label="Giờ kết thúc" value={form.endTime} onChange={(v) => setForm({ ...form, endTime: v })} />
               </View>
-              <Text style={styles.fieldLabel}>Ngày làm</Text>
-              <TouchableOpacity style={styles.datePickerBtn} onPress={() => setFormCalendarVisible(true)}>
-                <Calendar size={18} color={Colors.secondary} />
-                <Text style={styles.datePickerText}>{formatDateKeyDisplay(form.shiftDate)}</Text>
-                <ChevronDown size={18} color={Colors.textMuted} />
-              </TouchableOpacity>
               
               <Text style={styles.fieldLabel}>Địa điểm</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
@@ -427,27 +456,12 @@ export default function AdminShiftsScreen() {
               </View>
 
               <TouchableOpacity style={styles.saveBtn} onPress={handleSave} disabled={isSaving}>
-                {isSaving ? <ActivityIndicator color="#fff" /> : <><Save size={16} color="#fff" /><Text style={styles.saveText}>{editing ? "Cập nhật" : "Tạo"}</Text></>}
+                {isSaving ? <ActivityIndicator color="#fff" /> : <><Save size={16} color="#fff" /><Text style={styles.saveText}>Tạo</Text></>}
               </TouchableOpacity>
             </ScrollView>
           </View>
         </View>
       </Modal>
-
-      <VnCalendarPicker
-        visible={listCalendarVisible}
-        value={selectedDate}
-        title="Chọn ngày xem lịch"
-        onClose={() => setListCalendarVisible(false)}
-        onSelect={(key) => setSelectedDate(key)}
-      />
-      <VnCalendarPicker
-        visible={formCalendarVisible}
-        value={form.shiftDate}
-        title="Chọn ngày làm"
-        onClose={() => setFormCalendarVisible(false)}
-        onSelect={(key) => setForm({ ...form, shiftDate: key })}
-      />
     </View>
   );
 }

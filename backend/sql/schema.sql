@@ -455,6 +455,28 @@ GO
 
 
 -- ============================================
+-- 15. BANG CAU HINH HE THONG (SystemConfig)
+-- ============================================
+CREATE TABLE SystemConfig (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    configKey NVARCHAR(100) UNIQUE NOT NULL,
+    configValue NVARCHAR(500) NOT NULL,
+    description NVARCHAR(500) NULL,
+    updatedAt DATETIME2 DEFAULT GETDATE()
+);
+GO
+
+INSERT INTO SystemConfig (configKey, configValue, description) VALUES 
+('basicSalaryFixed', '6000000.00', 'Lương cứng cơ bản'),
+('standardWorkDays', '26', 'Số công chuẩn/tháng'),
+('allowedLeaveDays', '4', 'Số ngày nghỉ phép được phép'),
+('allowanceAmount', '1200000.00', 'Phụ cấp thông thường'),
+('nightShiftAllowanceAmount', '2000000.00', 'Phụ cấp ca đêm'),
+('attendanceBonusAmount', '200000.00', 'Thưởng chuyên cần'),
+('overtimeRatePerHour', '25000.00', 'Đơn giá tăng ca/giờ');
+GO
+
+-- ============================================
 -- MIGRATION: Add leaderId to Users table
 -- ============================================
 

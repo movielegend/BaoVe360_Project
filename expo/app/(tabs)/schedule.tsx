@@ -45,6 +45,7 @@ interface Shift {
 
 interface Request {
   id: number;
+  userId?: number;
   requestType: "leave" | "swap" | "ot";
   title: string | null;
   description: string | null;
@@ -97,6 +98,46 @@ export default function ScheduleScreen() {
     onShiftDeleted: (data) => {
       setShifts(prev => prev.filter(s => s.id !== data.id));
     },
+    onRequestCreated: (newRequest) => {
+      console.log('📡 Realtime: request:created received:', newRequest);
+      if (String(newRequest.userId) === String(user?.id)) {
+        setRequests(prev => {
+          const exists = prev.some(r => r.id === newRequest.id);
+          if (exists) return prev;
+          const reqToAdd: Request = {
+            id: newRequest.id,
+            userId: newRequest.userId,
+            requestType: newRequest.requestType as any,
+            title: newRequest.title,
+            description: newRequest.description,
+            requestDate: newRequest.requestDate,
+            status: newRequest.status as any,
+            createdAt: newRequest.createdAt,
+          };
+          return [reqToAdd, ...prev];
+        });
+      }
+    },
+    onRequestUpdated: (updatedRequest) => {
+      console.log('📡 Realtime: request:updated received:', updatedRequest);
+      if (String(updatedRequest.userId) === String(user?.id)) {
+        setRequests(prev => prev.map(r => {
+          if (r.id === updatedRequest.id) {
+            return {
+              id: updatedRequest.id,
+              userId: updatedRequest.userId,
+              requestType: updatedRequest.requestType as any,
+              title: updatedRequest.title,
+              description: updatedRequest.description,
+              requestDate: updatedRequest.requestDate,
+              status: updatedRequest.status as any,
+              createdAt: updatedRequest.createdAt,
+            };
+          }
+          return r;
+        }));
+      }
+    },
   });
 
   const fetchData = useCallback(async () => {
@@ -147,15 +188,9 @@ export default function ScheduleScreen() {
     }
   }, [user?.token]);
 
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
   useFocusEffect(
     useCallback(() => {
       fetchData();
-      pollRef.current = setInterval(() => fetchData(), 15000);
-      return () => {
-        if (pollRef.current) clearInterval(pollRef.current);
-      };
     }, [fetchData])
   );
 
@@ -278,9 +313,7 @@ export default function ScheduleScreen() {
                   <Text style={styles.requestMeta}>
                     Ngày áp dụng: <Text style={styles.requestMetaBold}>{formatRequestApplyDate(r.requestDate)}</Text>
                   </Text>
-                  <Text style={styles.requestMeta}>
-                    Gửi lúc: <Text style={styles.requestMetaBold}>{formatVietnamDateTime(r.createdAt || r.requestDate)}</Text>
-                  </Text>
+                  
                   {r.description ? <Text style={styles.requestDesc}>{r.description}</Text> : null}
                 </View>
               );

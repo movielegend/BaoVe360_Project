@@ -129,16 +129,12 @@ export default function AdminTargetsScreen() {
       
       if (usersRes.ok) setUsers((await usersRes.json()).filter((u: EmployeeFromAPI) => u.role !== "admin"));
 
-      if (isAdmin) {
-        const assignRes = await fetch(API.ASSIGNMENTS.LIST, {
-          headers: { "Authorization": `Bearer ${user?.token}` },
-        });
-        if (assignRes.ok) {
-          const data = await assignRes.json();
-          setAssignments(data.assignments || {});
-        } else {
-          setAssignments({});
-        }
+      const assignRes = await fetch(API.ASSIGNMENTS.LIST, {
+        headers: { "Authorization": `Bearer ${user?.token}` },
+      });
+      if (assignRes.ok) {
+        const data = await assignRes.json();
+        setAssignments(data.assignments || {});
       } else {
         setAssignments({});
       }
@@ -289,7 +285,7 @@ export default function AdminTargetsScreen() {
   };
 
   const handleAssign = async () => {
-    if (!isAdmin || !pickerFor || !selectedDispatchUserId) return;
+    if ((!isAdmin && !isLeader) || !pickerFor || !selectedDispatchUserId) return;
     try {
       const empKey = String(selectedDispatchUserId);
       const current = assignments[empKey];
@@ -336,7 +332,7 @@ export default function AdminTargetsScreen() {
   };
 
   const handleRevoke = async () => {
-    if (!isAdmin || !selectedDispatchUserId) return;
+    if ((!isAdmin && !isLeader) || !selectedDispatchUserId) return;
     try {
       const res = await fetch(API.ASSIGNMENTS.REVOKE(selectedDispatchUserId), {
         method: "POST",
@@ -516,7 +512,7 @@ export default function AdminTargetsScreen() {
                 })
               )}
               </ScrollView>
-              {isAdmin && (
+              {(isAdmin || isLeader) && (
                 <View style={styles.dispatchBar}>
                   <TouchableOpacity
                     style={[styles.dispatchBarBtn, styles.dispatchBarBtnSecondary, !selectedDispatchUserId && styles.dispatchBarBtnDisabled]}

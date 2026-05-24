@@ -16,6 +16,7 @@ import { ChevronLeft, Home, Bell, Package, UserCheck, Clock, CheckCircle, Trash2
 import { API } from "@/constants/api";
 import { notify } from "@/utils/notify";
 import { formatRequestApplyDate, formatVietnamDateTime } from "@/utils/dateTime";
+import { useRealtimeData } from "@/hooks/useRealtimeData";
 
 interface ScheduleRequest {
   id: number;
@@ -35,7 +36,23 @@ export default function AdminNotificationsScreen() {
   const { notifications, markNotificationRead, clearNotifications } = useSharedData();
   const [pendingRequests, setPendingRequests] = useState<ScheduleRequest[]>([]);
   const [loadingRequests, setLoadingRequests] = useState(true);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useRealtimeData({
+    onRequestCreated: (newRequest) => {
+      setPendingRequests(prev => {
+        const exists = prev.some(r => r.id === newRequest.id);
+        if (exists) return prev;
+        return [newRequest as ScheduleRequest, ...prev];
+      });
+    },
+    onRequestUpdated: (updatedRequest) => {
+      if (updatedRequest.status === 'pending') {
+        setPendingRequests(prev => prev.map(r => r.id === updatedRequest.id ? updatedRequest as ScheduleRequest : r));
+      } else {
+        setPendingRequests(prev => prev.filter(r => r.id !== updatedRequest.id));
+      }
+    },
+  });
 
   const fetchPendingRequests = useCallback(async () => {
     if (!user?.token) return;
@@ -57,10 +74,6 @@ export default function AdminNotificationsScreen() {
   useFocusEffect(
     useCallback(() => {
       fetchPendingRequests();
-      pollRef.current = setInterval(fetchPendingRequests, 12000);
-      return () => {
-        if (pollRef.current) clearInterval(pollRef.current);
-      };
     }, [fetchPendingRequests])
   );
 
@@ -161,9 +174,7 @@ export default function AdminNotificationsScreen() {
                 <Text style={styles.message}>
                   Ngày áp dụng: <Text style={styles.bold}>{formatRequestApplyDate(r.requestDate)}</Text>
                 </Text>
-                <Text style={styles.message}>
-                  Gửi lúc: <Text style={styles.bold}>{formatVietnamDateTime(r.createdAt)}</Text>
-                </Text>
+                
                 <Text style={styles.message}>{r.description || r.title}</Text>
                 <View style={styles.rowBtns}>
                   <TouchableOpacity style={styles.rejectBtn} onPress={() => decideRequest(r.id, "rejected")}>

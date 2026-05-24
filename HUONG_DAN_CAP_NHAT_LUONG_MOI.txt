@@ -1,0 +1,77 @@
+
+# ============================================
+# HƯỚNG DẪN CẬP NHẬT LƯƠNG VÀ GIAO DIỆN MỚI
+# ============================================
+
+## --------------------------------------------
+## BƯỚC 1: CẬP NHẬT DỮ LIỆU SQL
+## --------------------------------------------
+
+### File cần chạy:
+1. **`backend/sql/final-payroll-setup.sql`**
+   - Chạy file này 1 lần để cập nhật bảng Payroll và chèn dữ liệu mẫu
+
+### Mở SQL Server Management Studio → Mở file → Nhấn Execute (F5)
+
+---
+
+## --------------------------------------------
+## BƯỚC 2: QUY TẮC TÍNH LƯƠNG MỚI
+## --------------------------------------------
+
+| Thông tin | Giá trị |
+|-----------|---------|
+| **Lương cứng** | 6.000.000 VNĐ/tháng |
+| **Ngày nghỉ phép** | 4 ngày/tháng (tính lương bình thường) |
+| **Nghỉ ngoài quy định** | Trừ tiền theo số ngày nghỉ |
+| **Phụ cấp** | 1.200.000 VNĐ/tháng (ca đêm: 2.000.000 VNĐ) |
+| **Lương tăng ca** | 25.000 VNĐ/giờ |
+| **Đi trễ < 1 tiếng** | Trừ 25.000 VNĐ/giờ (theo phút trễ) |
+| **Đi trễ ≥ 1 tiếng** | Trừ theo số tiếng trễ |
+| **Chuyên cần** | Đi làm đầy đủ tháng → +200.000 VNĐ |
+| **Công chuẩn** | 26 công/tháng |
+
+---
+
+## --------------------------------------------
+## BƯỚC 3: FILE BẠN CẦN GIỮ TRONG backend/sql
+## --------------------------------------------
+
+Chỉ giữ **2 file này**:
+1. `schema.sql`
+2. `final-payroll-setup.sql`
+
+---
+
+## --------------------------------------------
+## BƯỚC 4: NẾU BẠN MUỐN SỬA GIAO DIỆN SAU NÀY
+## --------------------------------------------
+
+Vì yêu cầu sửa giao diện rất lớn, tôi sẽ chia thành các bước rõ ràng:
+
+### A. Thêm bảng chấm công cho nhân viên (salary.tsx)
+- Thêm phần hiển thị lịch chấm công theo ngày
+- Hiển thị: ngày, giờ vào, giờ ra, trạng thái
+
+### B. Thay đổi admin-payroll.tsx
+- Hiển thị các trường mới: lương cứng, công chuẩn, số ngày đi làm thực tế, ngày nghỉ ngoài quy định, phụ cấp, chuyên cần, tăng ca, đi trễ
+
+### C. Thay đổi admin-shifts.tsx
+- Đơn giản hóa: chỉ thiết lập tháng nào làm ca nào cho nhân viên nào
+- Thêm mục chỉnh sửa
+
+---
+
+## --------------------------------------------
+## BƯỚC CUỐI: KIỂM TRA
+## --------------------------------------------
+
+1. Chạy file SQL `final-payroll-setup.sql`
+2. Khởi động lại backend server (nếu cần)
+3. Mở app và kiểm tra!
+
+---
+
+## ============================================
+# HƯỚNG DẪN KẾT THÚC
+# ============================================

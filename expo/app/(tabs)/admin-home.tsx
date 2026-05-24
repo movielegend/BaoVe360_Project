@@ -22,9 +22,9 @@ interface EmployeeLocation {
   phone: string;
   title: string;
   team: string;
-  latitude: number | null;
-  longitude: number | null;
-  accuracy: number | null;
+  latitude: string | number | null;
+  longitude: string | number | null;
+  accuracy: string | number | null;
   recordedAt: string | null;
   isOnline: boolean;
   targetName: string | null;
@@ -139,7 +139,11 @@ export default function AdminHomeScreen() {
 
   if (!isAdmin && !isLeader) return null;
 
-  const onlineEmps = empLocations.filter((e) => e.isOnline && e.latitude != null && e.longitude != null);
+  const onlineEmps = empLocations.filter((e) => {
+    const lat = typeof e.latitude === 'string' ? parseFloat(e.latitude) : e.latitude;
+    const lng = typeof e.longitude === 'string' ? parseFloat(e.longitude) : e.longitude;
+    return e.isOnline && lat != null && !isNaN(lat) && lng != null && !isNaN(lng);
+  });
   const offlineEmps = empLocations.filter((e) => !e.isOnline);
 
   const targetMarkers: MapMarker[] = targets.map((t) => ({
@@ -147,10 +151,18 @@ export default function AdminHomeScreen() {
     title: t.name, subtitle: `Bán kính ${t.radius}m`, color: "#F59E0B", radius: t.radius,
   }));
 
-  const empMarkers: MapMarker[] = onlineEmps.map((e) => ({
-    id: `e-${e.userId}`, lat: e.latitude!, lng: e.longitude!,
-    title: e.fullName, subtitle: e.targetName ?? e.title, color: "#10B981",
-  }));
+  const empMarkers: MapMarker[] = onlineEmps.map((e) => {
+    const lat = typeof e.latitude === 'string' ? parseFloat(e.latitude) : e.latitude;
+    const lng = typeof e.longitude === 'string' ? parseFloat(e.longitude) : e.longitude;
+    return {
+      id: `e-${e.userId}`, 
+      lat: lat as number, 
+      lng: lng as number,
+      title: e.fullName, 
+      subtitle: e.targetName ?? e.title, 
+      color: "#10B981",
+    };
+  });
 
   const allMarkers = [...targetMarkers, ...empMarkers];
 
@@ -179,7 +191,6 @@ export default function AdminHomeScreen() {
     { id: "targets",   label: "Mục tiêu",       icon: Target,        color: "#F59E0B", route: "/admin-targets" },
     { id: "users",     label: "Nhân viên đội",  icon: Users,         color: "#8B5CF6", route: "/admin-users" },
     { id: "inventory", label: "Kho đội",        icon: Package,       color: "#EC4899", route: "/admin-inventory" },
-    { id: "reports",   label: "Báo cáo TS",     icon: AlertTriangle, color: "#F4A261", route: "/admin-equipment-reports" },
     { id: "notif",     label: "Thông báo",      icon: Bell,          color: "#EF4444", route: "/admin-notifications" },
   ];
 
@@ -217,7 +228,7 @@ export default function AdminHomeScreen() {
         <StatCard label="Đang trực"  value={onlineEmps.length}  color="#10B981"        icon={<Radio         size={15} color="#10B981"        />} />
         <StatCard label="Offline"    value={offlineEmps.length} color={Colors.textMuted} icon={<Users         size={15} color={Colors.textMuted} />} />
         <StatCard label="Mục tiêu"   value={targets.length}     color="#F59E0B"        icon={<Target        size={15} color="#F59E0B"        />} />
-        {pendingReports > 0 && (
+        {isAdmin && pendingReports > 0 && (
           <StatCard label="Báo cáo TS" value={pendingReports}   color={Colors.warning} icon={<AlertTriangle size={15} color={Colors.warning} />} />
         )}
       </View>
@@ -271,12 +282,20 @@ export default function AdminHomeScreen() {
               <Text style={styles.empDetailTargetText}>{selectedEmp.targetName}</Text>
             </View>
           )}
-          {selectedEmp.latitude != null && selectedEmp.longitude != null && (
-            <Text style={styles.empDetailCoords}>
-              GPS: {selectedEmp.latitude.toFixed(6)}, {selectedEmp.longitude.toFixed(6)}
-              {selectedEmp.accuracy != null ? `  ±${Math.round(selectedEmp.accuracy)}m` : ""}
-            </Text>
-          )}
+          {(() => {
+            const lat = typeof selectedEmp.latitude === 'string' ? parseFloat(selectedEmp.latitude) : selectedEmp.latitude;
+            const lng = typeof selectedEmp.longitude === 'string' ? parseFloat(selectedEmp.longitude) : selectedEmp.longitude;
+            const acc = typeof selectedEmp.accuracy === 'string' ? parseFloat(selectedEmp.accuracy) : selectedEmp.accuracy;
+            if (lat != null && !isNaN(lat) && lng != null && !isNaN(lng)) {
+              return (
+                <Text style={styles.empDetailCoords}>
+                  GPS: {lat.toFixed(6)}, {lng.toFixed(6)}
+                  {acc != null && !isNaN(acc) ? `  ±${Math.round(acc)}m` : ""}
+                </Text>
+              );
+            }
+            return null;
+          })()}
           
         </View>
       )}

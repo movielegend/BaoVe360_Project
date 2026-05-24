@@ -3,6 +3,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useRouter } from "expo-router";
 import { useFocusEffect } from "expo-router";
 import React, { useCallback, useState } from "react";
+import { useRealtimeData } from "@/hooks/useRealtimeData";
 import * as ImagePicker from "expo-image-picker";
 import {
   View,
@@ -28,8 +29,8 @@ interface InventoryItem {
   categoryName: string;
   imageUrl: string | null;
   status: "available" | "assigned" | "damaged";
-  assignedToName?: string;
-  conditionNote?: string;
+  assignedToName?: string | null;
+  conditionNote?: string | null;
 }
 
 interface EmployeeItem {
@@ -86,10 +87,10 @@ export default function AdminInventoryScreen() {
           equipmentCode: row.equipmentCode,
           name: row.name,
           categoryName: row.categoryName || row.category || "",
-          imageUrl: row.imageUrl || null,
+          imageUrl: row.imageUrl ?? null,
           status,
-          assignedToName: row.assignedToName || null,
-          conditionNote: row.conditionNote || null,
+          assignedToName: row.assignedToName ?? null,
+          conditionNote: row.conditionNote ?? null,
         };
       });
       setItems(mapped);
@@ -99,6 +100,48 @@ export default function AdminInventoryScreen() {
       setIsLoading(false);
     }
   }, [isAdmin, user?.token]);
+
+  useRealtimeData({
+    onEquipmentCreated: (newEquipment) => {
+      setItems(prev => {
+        const exists = prev.some(i => i.id === newEquipment.id);
+        if (exists) return prev;
+        const mappedItem: InventoryItem = {
+          id: newEquipment.id,
+          equipmentCode: newEquipment.equipmentCode,
+          name: newEquipment.name,
+          categoryName: newEquipment.categoryName || "",
+          imageUrl: newEquipment.imageUrl || null,
+          status: (newEquipment.status as any) || "available",
+          assignedToName: newEquipment.assignedToName ?? null,
+          conditionNote: newEquipment.conditionNote ?? null,
+        };
+        return [mappedItem, ...prev];
+      });
+    },
+    onEquipmentUpdated: (updatedEquipment) => {
+      setItems(prev => {
+        return prev.map(i => {
+          if (i.id === updatedEquipment.id) {
+            return {
+              ...i,
+              equipmentCode: updatedEquipment.equipmentCode,
+              name: updatedEquipment.name,
+              categoryName: updatedEquipment.categoryName || "",
+              imageUrl: updatedEquipment.imageUrl || null,
+              status: (updatedEquipment.status as any) || i.status,
+              assignedToName: updatedEquipment.assignedToName ?? null,
+              conditionNote: updatedEquipment.conditionNote ?? null,
+            };
+          }
+          return i;
+        });
+      });
+    },
+    onEquipmentDeleted: (data) => {
+      setItems(prev => prev.filter(i => i.id !== data.id));
+    },
+  });
 
   useFocusEffect(
     useCallback(() => {

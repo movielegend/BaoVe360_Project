@@ -29,28 +29,30 @@ import { useAuth } from "@/providers/AuthProvider";
 import * as WebBrowser from "expo-web-browser";
 
 interface EmployeePayroll {
-  id: string;
+  id: number;
   name: string;
   userCode: string;
-  totalHours: number;
-  normalHours: number;
-  otHours: number;
-  nightHours: number;
-  lateMinutes: number;
-  earlyMinutes: number;
-  baseSalary: number;
-  otSalary: number;
-  nightSalary: number;
-  bonus: number;
-  deduction: number;
+  basicSalaryFixed: number;
+  standardWorkDays: number;
+  actualWorkDays: number;
+  allowedLeaveDays: number;
+  unapprovedLeaveDays: number;
+  allowance: number;
+  nightShiftAllowance: number;
+  attendanceBonus: number;
+  overtimePay: number;
+  lateDeduction: number;
+  unapprovedLeaveDeduction: number;
   totalSalary: number;
   status: "pending" | "calculated" | "paid" | "unpaid";
+  lateMinutes: number;
+  otHours: number;
 }
 
 export default function AdminPayrollScreen() {
   const router = useRouter();
   const { user } = useAuth();
-  const [monthYear, setMonthYear] = useState(`${new Date().getMonth() + 1}/${new Date().getFullYear()}`);
+  const [monthYear, setMonthYear] = useState(`${String(new Date().getMonth() + 1).padStart(2, "0")}/${new Date().getFullYear()}`);
   const [selected, setSelected] = useState<EmployeePayroll | null>(null);
   const [payrolls, setPayrolls] = useState<EmployeePayroll[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -58,34 +60,18 @@ export default function AdminPayrollScreen() {
   const [detailVisible, setDetailVisible] = useState(false);
 
   const fetchPayrolls = useCallback(async () => {
+    if (!user?.token) return;
+    setIsLoading(true);
     try {
-      setIsLoading(true);
-      const response = await fetch(`${API.ADMIN.PAYROLL}?monthYear=${monthYear}`, {
-        headers: { "Authorization": `Bearer ${user?.token}` },
+      console.log("📡 [ADMIN PAYROLL FRONTEND] Fetching payrolls for month:", monthYear);
+      const res = await fetch(`${API.ADMIN.PAYROLL}?month=${encodeURIComponent(monthYear)}`, {
+        headers: { Authorization: `Bearer ${user.token}` },
       });
-      if (response.ok) {
-        const data = await response.json();
-        setPayrolls(data.map((p: any) => ({
-          id: String(p.id),
-          name: p.fullName,
-          userCode: p.userCode,
-          totalHours: parseFloat(p.totalHours) || 0,
-          normalHours: parseFloat(p.normalHours) || 0,
-          otHours: parseFloat(p.otHours) || 0,
-          nightHours: parseFloat(p.nightHours) || 0,
-          lateMinutes: parseInt(p.lateMinutes) || 0,
-          earlyMinutes: parseInt(p.earlyMinutes) || 0,
-          baseSalary: parseFloat(p.baseSalary) || 0,
-          otSalary: parseFloat(p.otSalary) || 0,
-          nightSalary: parseFloat(p.nightSalary) || 0,
-          bonus: parseFloat(p.bonus) || 0,
-          deduction: parseFloat(p.deduction) || 0,
-          totalSalary: parseFloat(p.totalSalary) || 0,
-          status: p.status as "pending" | "calculated" | "paid" | "unpaid",
-        })));
-      }
-    } catch (e) {
-      console.error(e);
+      const data = await res.json();
+      console.log("📡 [ADMIN PAYROLL FRONTEND] Payrolls response:", data);
+      setPayrolls(data || []);
+    } catch (err) {
+      console.error("❌ [ADMIN PAYROLL FRONTEND] Error fetching payrolls:", err);
     } finally {
       setIsLoading(false);
     }
@@ -120,7 +106,7 @@ export default function AdminPayrollScreen() {
     }
   };
 
-  const handleUpdateStatus = async (id: string, status: "paid" | "unpaid") => {
+  const handleUpdateStatus = async (id: number, status: "paid" | "unpaid") => {
     try {
       const response = await fetch(API.ADMIN.UPDATE_PAYROLL_STATUS(id), {
         method: "POST",
@@ -141,21 +127,46 @@ export default function AdminPayrollScreen() {
     }
   };
 
-  const handleExportIndividual = async (payrollId: string) => {
+  const handleExportIndividual = async (payrollId: number) => {
     try {
       const url = API.ADMIN.EXPORT_PAYROLL_INDIVIDUAL(payrollId);
+      const urlWithToken = `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(user?.token || '')}`;
       
       if (Platform.OS === "web") {
         const link = document.createElement('a');
-        link.href = url;
+        link.href = urlWithToken;
         link.target = '_blank';
+        link.download = `bang_luong_${payrollId}.xlsx`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
         return;
       }
       
-      await WebBrowser.openBrowserAsync(url);
+      await WebBrowser.openBrowserAsync(urlWithToken);
+    } catch (e) {
+      console.error(e);
+      Alert.alert("Lỗi", "Không thể xuất file Excel");
+    }
+  };
+
+  const handleExportAll = async () => {
+    try {
+      const url = `${API.ADMIN.EXPORT_PAYROLL}?monthYear=${encodeURIComponent(monthYear)}`;
+      const urlWithToken = `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(user?.token || '')}`;
+      
+      if (Platform.OS === "web") {
+        const link = document.createElement('a');
+        link.href = urlWithToken;
+        link.target = '_blank';
+        link.download = `bang_luong_${monthYear.replace('/', '_')}.xlsx`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        return;
+      }
+      
+      await WebBrowser.openBrowserAsync(urlWithToken);
     } catch (e) {
       console.error(e);
       Alert.alert("Lỗi", "Không thể xuất file Excel");
@@ -176,11 +187,14 @@ export default function AdminPayrollScreen() {
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={styles.actionRow}>
           <TouchableOpacity style={styles.generateBtn} onPress={handleGenerate} disabled={isGenerating}>
-            <Wallet size={18} color="#fff" />
-            <Text style={styles.generateText}>{isGenerating ? "Đang tính..." : "Tính lương tháng này"}</Text>
+            {isGenerating ? <ActivityIndicator color="#fff" /> : <><Wallet size={20} color="#fff" /><Text style={styles.generateText}>Tính lương</Text></>}
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.exportAllBtn} onPress={handleExportAll}>
+            <Download size={20} color={Colors.secondary} />
+            <Text style={styles.exportAllText}>Xuất tất cả</Text>
           </TouchableOpacity>
         </View>
-
+        
         {isLoading ? (
           <View style={styles.loadingContainer}>
             <ActivityIndicator size="large" color={Colors.secondary} />
@@ -207,14 +221,10 @@ export default function AdminPayrollScreen() {
                     </View>
                   </View>
                   <View style={styles.salaryRow}>
-                    <View style={styles.salaryItem}>
-                      <DollarSign size={14} color={Colors.textMuted} />
-                      <Text style={styles.salaryLabel}>Tổng giờ</Text>
-                      <Text style={styles.salaryValue}>{p.totalHours}h</Text>
-                    </View>
+                    
                     <View style={styles.salaryItem}>
                       <Text style={styles.totalLabel}>Tổng lương</Text>
-                      <Text style={styles.totalValue}>{p.totalSalary.toLocaleString("vi-VN")}đ</Text>
+                      <Text style={styles.totalValue}>{(p.totalSalary || 0).toLocaleString("vi-VN")}đ</Text>
                     </View>
                   </View>
                 </TouchableOpacity>
@@ -262,24 +272,37 @@ export default function AdminPayrollScreen() {
                 </View>
 
                 <View style={styles.detailSection}>
-                  <Text style={styles.detailTitle}>Giờ công</Text>
-                  <DetailRow label="Giờ thường" value={`${selected.normalHours}h`} />
-                  <DetailRow label="Giờ OT" value={`${selected.otHours}h`} />
-                  <DetailRow label="Giờ đêm" value={`${selected.nightHours}h`} />
-                  <DetailRow label="Đi muộn" value={`${selected.lateMinutes}phút`} />
-                  <DetailRow label="Về sớm" value={`${selected.earlyMinutes}phút`} />
+                  <Text style={styles.detailTitle}>Thông tin công</Text>
+                  <DetailRow label="Công chuẩn" value={`${selected.standardWorkDays} công`} />
+                  <DetailRow label="Ngày làm thực tế" value={`${selected.actualWorkDays} công`} />
+                  <DetailRow label="Ngày nghỉ ngoài quy định" value={`${selected.unapprovedLeaveDays} ngày`} isRed />
+                  <DetailRow label="Số phút đi trễ" value={`${selected.lateMinutes} phút`} isRed />
+                  <DetailRow label="Số giờ tăng ca" value={`${selected.otHours} giờ`} isGreen />
                 </View>
 
                 <View style={styles.detailSection}>
                   <Text style={styles.detailTitle}>Thành tiền</Text>
-                  <DetailRow label="Lương cơ bản" value={`${selected.baseSalary.toLocaleString("vi-VN")}đ`} />
-                  <DetailRow label="Lương OT" value={`${selected.otSalary.toLocaleString("vi-VN")}đ`} />
-                  <DetailRow label="Lương đêm" value={`${selected.nightSalary.toLocaleString("vi-VN")}đ`} />
-                  <DetailRow label="Phụ cấp" value={`${selected.bonus.toLocaleString("vi-VN")}đ`} isGreen />
-                  <DetailRow label="Khấu trừ" value={`-${selected.deduction.toLocaleString("vi-VN")}đ`} isRed />
+                  <DetailRow label="Lương cứng" value={`${(selected.basicSalaryFixed || 0).toLocaleString("vi-VN")}đ`} />
+                  <DetailRow label="Phụ cấp" value={`${(selected.allowance || 0).toLocaleString("vi-VN")}đ`} isGreen />
+                  {selected.nightShiftAllowance > 0 && (
+                    <DetailRow label="Phụ cấp ca đêm" value={`${selected.nightShiftAllowance.toLocaleString("vi-VN")}đ`} isGreen />
+                  )}
+                  {selected.attendanceBonus > 0 && (
+                    <DetailRow label="Chuyên cần" value={`${selected.attendanceBonus.toLocaleString("vi-VN")}đ`} isGreen />
+                  )}
+                  {selected.overtimePay > 0 && (
+                    <DetailRow label="Tăng ca" value={`${selected.overtimePay.toLocaleString("vi-VN")}đ`} isGreen />
+                  )}
+                  <View style={styles.divider} />
+                  {selected.lateDeduction > 0 && (
+                    <DetailRow label="Phạt đi trễ" value={`-${selected.lateDeduction.toLocaleString("vi-VN")}đ`} isRed />
+                  )}
+                  {selected.unapprovedLeaveDeduction > 0 && (
+                    <DetailRow label="Phạt nghỉ ngoài quy định" value={`-${selected.unapprovedLeaveDeduction.toLocaleString("vi-VN")}đ`} isRed />
+                  )}
                   <View style={styles.totalRow}>
                     <Text style={styles.totalRowLabel}>Tổng cộng</Text>
-                    <Text style={styles.totalRowValue}>{selected.totalSalary.toLocaleString("vi-VN")}đ</Text>
+                    <Text style={styles.totalRowValue}>{(selected.totalSalary || 0).toLocaleString("vi-VN")}đ</Text>
                   </View>
                 </View>
 
@@ -335,9 +358,11 @@ const styles = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 32 },
   loadingContainer: { padding: 48, alignItems: "center" },
   loadingText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
-  actionRow: { marginBottom: 16 },
-  generateBtn: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: Colors.secondary, paddingVertical: 14, borderRadius: 12 },
+  actionRow: { flexDirection: "row", gap: 12, marginBottom: 16 },
+  generateBtn: { flex: 1, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: Colors.secondary, paddingVertical: 14, borderRadius: 12 },
   generateText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
+  exportAllBtn: { flex: 1, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,200,151,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingVertical: 14, borderRadius: 12 },
+  exportAllText: { color: Colors.secondary, fontSize: 14, fontWeight: "700" as const },
   sectionTitle: { fontSize: 14, fontWeight: "700" as const, color: Colors.textMuted, textTransform: "uppercase" as const, letterSpacing: 0.5, marginBottom: 10 },
   card: { backgroundColor: Colors.surface, borderRadius: 16, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
   cardContent: { padding: 14 },
@@ -376,9 +401,12 @@ const styles = StyleSheet.create({
   detailRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 4 },
   detailRowLabel: { fontSize: 13, color: Colors.textMuted },
   detailRowValue: { fontSize: 13, fontWeight: "700" as const, color: Colors.text },
+  divider: { height: 1, backgroundColor: Colors.border, marginVertical: 8 },
   totalRow: { flexDirection: "row", justifyContent: "space-between", paddingTop: 10, marginTop: 8, borderTopWidth: 1, borderTopColor: Colors.border },
   totalRowLabel: { fontSize: 14, fontWeight: "700" as const, color: Colors.text },
   totalRowValue: { fontSize: 18, fontWeight: "800" as const, color: Colors.secondary },
   exportBtn: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,200,151,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingVertical: 14, borderRadius: 12, marginTop: 8 },
   exportText: { color: Colors.secondary, fontSize: 14, fontWeight: "700" as const },
+  negative: { color: Colors.danger },
+  positive: { color: Colors.success },
 });
