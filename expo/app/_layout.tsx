@@ -27,10 +27,11 @@ function AuthFlowWrapper() {
     const inTabsGroup = segments[0] === "(tabs)";
     const inAdminGroup = segments[0]?.startsWith("admin-");
     const inNotificationsGroup = segments[0] === "notifications";
+    const inChangePasswordGroup = segments[0] === "change-password";
 
     if (!isAuthenticated && !inAuthGroup) {
       router.replace("/login");
-    } else if (isAuthenticated && !inTabsGroup && !inAdminGroup && !inNotificationsGroup) {
+    } else if (isAuthenticated && !inTabsGroup && !inAdminGroup && !inNotificationsGroup && !inChangePasswordGroup) {
       router.replace("/(tabs)");
     }
   }, [isLoading, isAuthenticated, segments]);
@@ -54,6 +55,7 @@ function AuthFlowWrapper() {
       <Stack.Screen name="login" options={{ headerShown: false }} />
       <Stack.Screen name="register" options={{ headerShown: false }} />
       <Stack.Screen name="forgot-password" options={{ headerShown: false }} />
+      <Stack.Screen name="change-password" options={{ headerShown: false }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="notifications" options={{ headerShown: false }} />
       <Stack.Screen name="admin-map" options={{ headerShown: false }} />

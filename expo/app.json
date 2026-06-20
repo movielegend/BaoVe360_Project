@@ -1,11 +1,11 @@
 {
   "expo": {
     "name": "Bảo Vệ 360",
-    "slug": "ua5pbufg5atxadvfj8jr2",
+    "slug": "baove360",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "rork-app",
+    "scheme": "baove360",
     "userInterfaceStyle": "dark",
     "newArchEnabled": true,
     "splash": {
@@ -15,15 +15,29 @@
     },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "app.rork.ua5pbufg5atxadvfj8jr2"
+      "bundleIdentifier": "com.baove360.app"
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#0A1628"
       },
-      "package": "app.rork.ua5pbufg5atxadvfj8jr2",
-      "softwareKeyboardLayoutMode": "adjustResize"
+      "package": "com.baove360.app",
+      "versionCode": 1,
+      "softwareKeyboardLayoutMode": "adjustResize",
+      "permissions": [
+        "CAMERA",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "INTERNET",
+        "WRITE_EXTERNAL_STORAGE",
+        "READ_EXTERNAL_STORAGE",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ]
     },
     "web": {
       "favicon": "./assets/images/favicon.png"
@@ -32,15 +46,36 @@
       [
         "expo-router",
         {
-          "origin": "https://rork.com/"
+          "origin": "https://baove360.com/"
         }
       ],
       "expo-font",
       "expo-web-browser",
-      "expo-audio"
+      "expo-audio",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Cho phép $(PRODUCT_NAME) truy cập camera để chấm công",
+          "microphonePermission": "Cho phép $(PRODUCT_NAME) truy cập microphone"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Cho phép $(PRODUCT_NAME) truy cập vị trí để chấm công"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "origin": "https://baove360.com/"
+      },
+      "eas": {
+        "projectId": "20583943-5f48-4bf7-95a1-99a04e03e0fe"
+      }
     }
   }
 }

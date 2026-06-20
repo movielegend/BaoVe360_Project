@@ -1,6 +1,7 @@
 import Colors from "@/constants/colors";
 import { API } from "@/constants/api";
 import { useAuth } from "@/providers/AuthProvider";
+import { useRealtimeData } from "@/hooks/useRealtimeData";
 import { useFocusEffect } from "expo-router";
 import React, { useCallback, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, Platform, Image } from "react-native";
@@ -11,11 +12,14 @@ import { formatVietnamTime, getValidImageUri, getVietnamDateKey } from "@/utils/
 interface CheckInFromAPI {
   id: number;
   userId: number;
-  checkType: string;
-  latitude: number;
-  longitude: number;
+  checkType: "checkin" | "checkout";
+  latitude?: number;
+  longitude?: number;
   checkTime: string;
-  photoUri: string | null;
+  photoUri?: string | null;
+  targetName?: string;
+  distanceMeters?: number;
+  faceVerified?: boolean;
 }
 
 interface PayrollRow {
@@ -44,48 +48,117 @@ interface DayData {
   status: "checked-in" | "absent";
 }
 
+interface ShiftAssignment {
+  id: number;
+  userId: number;
+  shiftTemplateId: number;
+  monthYear: string;
+  shiftName: string;
+  startTime: string;
+  endTime: string;
+  isNightShift: boolean;
+  overtimeHours?: number;
+  targetName?: string;
+}
+
 export default function SalaryScreen() {
   const { user } = useAuth();
   const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1);
   const [currentYear, setCurrentYear] = useState(new Date().getFullYear());
   const [overview, setOverview] = useState<PayrollRow | null>(null);
   const [checkIns, setCheckIns] = useState<CheckInFromAPI[]>([]);
+  const [shiftAssignment, setShiftAssignment] = useState<ShiftAssignment | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+
+  useRealtimeData({
+    onShiftAssignmentUpdated: (data) => {
+      console.log('📡 [SALARY] Received shiftAssignment:updated event:', data);
+      const monthYear = `${String(currentMonth).padStart(2, '0')}/${currentYear}`;
+      console.log('📡 [SALARY] Current user:', user?.id, 'type:', typeof user?.id);
+      console.log('📡 [SALARY] Event userId:', data.userId, 'type:', typeof data.userId);
+      console.log('📡 [SALARY] Current monthYear:', monthYear);
+      console.log('📡 [SALARY] Event monthYear:', data.monthYear);
+      
+      if (user) {
+        const userIdStr = String(user.id);
+        const eventUserIdStr = String(data.userId);
+        
+        console.log('📡 [SALARY] Comparing:', userIdStr, 'vs', eventUserIdStr);
+        console.log('📡 [SALARY] Month match:', data.monthYear === monthYear);
+        
+        if (userIdStr === eventUserIdStr && data.monthYear === monthYear) {
+          console.log('📡 [SALARY] MATCH! Calling fetchData...');
+          fetchData();
+        }
+      }
+    }
+  });
 
   const monthYear = `${String(currentMonth).padStart(2, '0')}/${currentYear}`;
 
   const fetchData = useCallback(async () => {
-    if (!user?.id) return;
+    if (!user?.id) {
+      console.log("❌ [SALARY] No user.id, skipping fetchData");
+      return;
+    }
+    console.log("📡 [SALARY] === Starting fetchData ===");
+    console.log("📡 [SALARY] User:", user.id, "Month:", monthYear);
     setIsLoading(true);
     try {
-      console.log("📡 [SALARY FRONTEND] Fetching overview for month:", monthYear);
+      // 1. Fetch overview
+      console.log("📡 [SALARY] 1/3 - Fetching overview...");
       const overviewRes = await fetch(`${API.SALARY.OVERVIEW}?month=${encodeURIComponent(monthYear)}`, {
         headers: { Authorization: `Bearer ${user.token}` },
       });
+      console.log("📡 [SALARY] Overview response status:", overviewRes.status);
       if (overviewRes.ok) {
         const overviewData = await overviewRes.json();
-        console.log("📡 [SALARY FRONTEND] Overview response:", overviewData);
+        console.log("📡 [SALARY] Overview data:", overviewData);
         setOverview(overviewData);
       } else {
-        console.log("📡 [SALARY FRONTEND] Overview not found (404)");
+        console.log("⚠️ [SALARY] Overview not found (404)");
         setOverview(null);
       }
       
-      console.log("📡 [SALARY FRONTEND] Fetching check-ins for month:", monthYear);
+      // 2. Fetch shift assignment
+      console.log("📡 [SALARY] 2/3 - Fetching shift assignment...");
+      const shiftUrl = API.SHIFT_ASSIGNMENTS.ME(monthYear);
+      console.log("📡 [SALARY] Shift assignment URL:", shiftUrl);
+      const shiftRes = await fetch(shiftUrl, {
+        headers: { Authorization: `Bearer ${user.token}` },
+      });
+      console.log("📡 [SALARY] Shift assignment response status:", shiftRes.status);
+      if (shiftRes.ok) {
+        const shiftData = await shiftRes.json();
+        console.log("📡 [SALARY] Shift assignment data:", shiftData);
+        setShiftAssignment(shiftData);
+      } else {
+        console.log("⚠️ [SALARY] No shift assignment found");
+        setShiftAssignment(null);
+      }
+      
+      // 3. Fetch check-ins
+      console.log("📡 [SALARY] 3/3 - Fetching check-ins...");
       const checkInRes = await fetch(`${API.CHECK_IN.HISTORY}?monthYear=${encodeURIComponent(monthYear)}`, {
         headers: { Authorization: `Bearer ${user.token}` },
       });
-      
+      console.log("📡 [SALARY] Check-ins response status:", checkInRes.status);
       if (checkInRes.ok) {
         const data = await checkInRes.json();
+        console.log("📡 [SALARY] Check-ins data:", data);
         if (Array.isArray(data)) {
           setCheckIns(data);
         } else {
           setCheckIns(data.checkIns || []);
         }
+      } else {
+        console.log("⚠️ [SALARY] No check-ins found");
+        setCheckIns([]);
       }
+      
+      console.log("✅ [SALARY] === fetchData completed ===");
     } catch (err) {
-      console.error("❌ [SALARY FRONTEND] Error fetching data:", err);
+      console.error("❌ [SALARY] Error fetching data:", err);
     } finally {
       setIsLoading(false);
     }
@@ -243,6 +316,33 @@ export default function SalaryScreen() {
         )}
       </View>
 
+      {shiftAssignment && (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Phân ca làm</Text>
+          <View style={[styles.detailCard, { backgroundColor: Colors.surfaceLight, borderColor: shiftAssignment.isNightShift ? Colors.accent : Colors.secondary, borderWidth: 2 }]}>
+            <Text style={styles.shiftName}>{shiftAssignment.shiftName || 'Chưa đặt tên ca'}</Text>
+            <Text style={styles.shiftTime}>
+              {shiftAssignment.startTime ? shiftAssignment.startTime.slice(0, 5) : '--:--'} – {shiftAssignment.endTime ? shiftAssignment.endTime.slice(0, 5) : '--:--'}
+            </Text>
+            {shiftAssignment.overtimeHours != null && shiftAssignment.overtimeHours > 0 && (
+              <Text style={styles.overtimeText}>Tăng ca: {shiftAssignment.overtimeHours} giờ/tháng</Text>
+            )}
+            {shiftAssignment.targetName && (
+              <Text style={styles.targetText}>Vị trí: {shiftAssignment.targetName}</Text>
+            )}
+          </View>
+        </View>
+      )}
+      
+      {!shiftAssignment && !isLoading && (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Phân ca làm</Text>
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyText}>Chưa có phân ca cho tháng này</Text>
+          </View>
+        </View>
+      )}
+
       <View style={styles.monthSelector}>
         <TouchableOpacity style={styles.monthBtn} onPress={previousMonth}>
           <ChevronLeft size={20} color={Colors.text} />
@@ -322,11 +422,11 @@ export default function SalaryScreen() {
                 <View style={styles.detailInfo}>
                   <MapPin size={14} color={Colors.textMuted} />
                   <Text style={styles.detailLocation}>
-                    {ci.latitude.toFixed(6)}, {ci.longitude.toFixed(6)}
+                    {typeof ci.latitude === 'number' ? ci.latitude.toFixed(6) : '--'}, {typeof ci.longitude === 'number' ? ci.longitude.toFixed(6) : '--'}
                   </Text>
                 </View>
                 {imageUri ? (
-                  <TapImage uri={ci.photoUri} style={styles.checkInPhoto} showZoomHint label="Ảnh chấm công" />
+                  <TapImage uri={imageUri} style={styles.checkInPhoto} showZoomHint label="Ảnh chấm công" />
                 ) : null}
               </View>
             );
@@ -486,6 +586,37 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     borderWidth: 1,
     borderColor: Colors.border,
+  },
+  shiftName: {
+    fontSize: 18,
+    fontWeight: "800" as const,
+    color: Colors.text,
+    marginBottom: 8
+  },
+  shiftTime: {
+    fontSize: 15,
+    color: Colors.textMuted,
+    fontWeight: "600" as const,
+    marginBottom: 4
+  },
+  overtimeText: {
+    fontSize: 14,
+    color: Colors.secondary,
+    fontWeight: "600" as const,
+    marginBottom: 4
+  },
+  targetText: {
+    fontSize: 14,
+    color: Colors.text,
+    fontWeight: "600" as const
+  },
+  emptyCard: {
+    backgroundColor: Colors.surfaceLight,
+    borderRadius: 14,
+    padding: 24,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: "center"
   },
   detailHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
   typeBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },

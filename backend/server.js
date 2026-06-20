@@ -108,7 +108,34 @@ const dbConfig = {
 };
 
 sql.connect(dbConfig)
-  .then(() => console.log("✅ Connected to SQL Server"))
+  .then(async () => {
+    console.log("✅ Connected to SQL Server");
+    // Cập nhật các mẫu ca làm để đảm bảo đúng giờ
+    try {
+      const pool = await getPool();
+      await pool.request().query(`
+        MERGE INTO ShiftTemplates AS target
+        USING (VALUES 
+          (1, N'Ca sáng', '06:00:00', '14:00:00', 0),
+          (2, N'Ca chiều', '14:00:00', '22:00:00', 0),
+          (3, N'Ca đêm', '22:00:00', '06:00:00', 1)
+        ) AS source (id, name, startTime, endTime, isNightShift)
+        ON target.id = source.id
+        WHEN MATCHED THEN
+          UPDATE SET 
+            name = source.name,
+            startTime = source.startTime,
+            endTime = source.endTime,
+            isNightShift = source.isNightShift
+        WHEN NOT MATCHED THEN
+          INSERT (name, startTime, endTime, isNightShift)
+          VALUES (source.name, source.startTime, source.endTime, source.isNightShift);
+      `);
+      console.log("✅ Shift templates updated to correct times");
+    } catch (e) {
+      console.error("❌ Error updating shift templates:", e);
+    }
+  })
   .catch(err => console.error("❌ SQL Connection Error:", err));
 
 let pool = null;
@@ -185,8 +212,83 @@ async function getSystemConfig() {
   return config;
 }
 
+async function ensureShiftTemplatesTable() {
+  const p = await getPool();
+  await p.request().query(`
+    IF OBJECT_ID('dbo.ShiftTemplates', 'U') IS NULL
+    BEGIN
+      CREATE TABLE ShiftTemplates (
+        id INT IDENTITY(1,1) PRIMARY KEY,
+        name NVARCHAR(100) NOT NULL,
+        startTime TIME NOT NULL,
+        endTime TIME NOT NULL,
+        isNightShift BIT DEFAULT 0,
+        isActive BIT DEFAULT 1,
+        createdAt DATETIME2 DEFAULT GETDATE()
+      );
+      
+      INSERT INTO ShiftTemplates (name, startTime, endTime, isNightShift) VALUES 
+      (N'Ca sáng', '06:00:00', '14:00:00', 0),
+      (N'Ca chiều', '14:00:00', '22:00:00', 0),
+      (N'Ca đêm', '22:00:00', '06:00:00', 1);
+    END
+    ELSE
+    BEGIN
+      -- Update existing shift templates to correct names AND times
+      UPDATE ShiftTemplates 
+      SET name = N'Ca sáng', startTime = '06:00:00', endTime = '14:00:00', isNightShift = 0 
+      WHERE id = 1;
+      
+      UPDATE ShiftTemplates 
+      SET name = N'Ca chiều', startTime = '14:00:00', endTime = '22:00:00', isNightShift = 0 
+      WHERE id = 2;
+      
+      UPDATE ShiftTemplates 
+      SET name = N'Ca đêm', startTime = '22:00:00', endTime = '06:00:00', isNightShift = 1 
+      WHERE id = 3;
+    END
+  `);
+}
+
+async function ensureEmployeeShiftAssignmentsTable() {
+  const p = await getPool();
+  await p.request().query(`
+    IF OBJECT_ID('dbo.EmployeeShiftAssignments', 'U') IS NULL
+    BEGIN
+      CREATE TABLE EmployeeShiftAssignments (
+        id INT IDENTITY(1,1) PRIMARY KEY,
+        userId INT NOT NULL,
+        shiftTemplateId INT NOT NULL,
+        monthYear NVARCHAR(7) NOT NULL,
+        targetId INT NULL,
+        status NVARCHAR(20) DEFAULT 'active',
+        assignedBy INT NULL,
+        assignedAt DATETIME2 DEFAULT GETDATE(),
+        overtimeHours INT DEFAULT 0,
+        CONSTRAINT FK_EmployeeShiftAssignments_User FOREIGN KEY (userId) REFERENCES Users(id),
+        CONSTRAINT FK_EmployeeShiftAssignments_Template FOREIGN KEY (shiftTemplateId) REFERENCES ShiftTemplates(id),
+        CONSTRAINT FK_EmployeeShiftAssignments_Target FOREIGN KEY (targetId) REFERENCES Targets(id),
+        CONSTRAINT UQ_EmployeeMonth UNIQUE (userId, monthYear)
+      );
+      
+      CREATE INDEX IX_EmployeeShiftAssignments_UserId ON EmployeeShiftAssignments(userId);
+      CREATE INDEX IX_EmployeeShiftAssignments_MonthYear ON EmployeeShiftAssignments(monthYear);
+    END
+    ELSE
+    BEGIN
+      -- Add overtimeHours column if it doesn't exist
+      IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('dbo.EmployeeShiftAssignments') AND name = 'overtimeHours')
+      BEGIN
+        ALTER TABLE EmployeeShiftAssignments ADD overtimeHours INT DEFAULT 0;
+      END
+    END
+  `);
+}
+
 ensureTargetAssignmentsTable().catch((e) => console.error("ensureTargetAssignmentsTable:", e));
 ensureSystemConfigTable().catch((e) => console.error("ensureSystemConfigTable:", e));
+ensureShiftTemplatesTable().catch((e) => console.error("ensureShiftTemplatesTable:", e));
+ensureEmployeeShiftAssignmentsTable().catch((e) => console.error("ensureEmployeeShiftAssignmentsTable:", e));
 
 function authMiddleware(req, res, next) {
   let token = null;
@@ -635,22 +737,48 @@ app.post('/api/checkin', authMiddleware, async (req, res) => {
     } catch {}
     if (!finalCheckTime) finalCheckTime = new Date();
     
-    // 1. Kiểm tra xem có ca làm việc nào trong khoảng thời gian hiện tại hay không
-    const currentTime = finalCheckTime.toTimeString().slice(0, 8);
-    const currentDate = finalCheckTime.toISOString().slice(0, 10);
-    const existingShift = await pool.request()
-      .input('userId', sql.Int, req.user.id)
-      .input('currentDate', sql.Date, currentDate)
-      .input('currentTime', sql.NVarChar, currentTime)
-      .query(`SELECT * FROM Shifts 
-               WHERE userId = @userId 
-               AND shiftDate = @currentDate 
-               AND CAST(startTime AS NVARCHAR) <= @currentTime 
-               AND CAST(endTime AS NVARCHAR) >= @currentTime`);
-    
-    if (existingShift.recordset.length === 0) {
-      return res.status(400).json({ error: 'Bạn không có ca làm việc nào trong khoảng thời gian này!' });
-    }
+    // Đã tắt kiểm tra ca làm việc - cho phép chấm công bất cứ lúc nào
+    // const currentTime = finalCheckTime.toTimeString().slice(0, 8);
+    // const currentDate = finalCheckTime.toISOString().slice(0, 10);
+    // const month = String(finalCheckTime.getMonth() + 1).padStart(2, '0');
+    // const year = finalCheckTime.getFullYear();
+    // const monthYear = `${month}/${year}`;
+    // 
+    // // Lấy phân ca hàng tháng từ EmployeeShiftAssignments kết hợp với ShiftTemplates
+    // const existingShift = await pool.request()
+    //   .input('userId', sql.Int, req.user.id)
+    //   .input('monthYear', sql.NVarChar, monthYear)
+    //   .input('currentTime', sql.NVarChar, currentTime)
+    //   .query(`SELECT esa.*, st.name as shiftName, st.startTime, st.endTime, st.isNightShift
+    //            FROM EmployeeShiftAssignments esa
+    //            JOIN ShiftTemplates st ON esa.shiftTemplateId = st.id
+    //            WHERE esa.userId = @userId 
+    //            AND esa.monthYear = @monthYear
+    //            AND CAST(st.startTime AS NVARCHAR) <= @currentTime 
+    //            AND CAST(st.endTime AS NVARCHAR) >= @currentTime`);
+    // 
+    // // Nếu không có trong phân ca hàng tháng, thử kiểm tra ca làm hàng ngày (để tương thích ngược)
+    // let shiftRecord = null;
+    // if (existingShift.recordset.length > 0) {
+    //   shiftRecord = existingShift.recordset[0];
+    // } else {
+    //   const dailyShift = await pool.request()
+    //     .input('userId', sql.Int, req.user.id)
+    //     .input('currentDate', sql.Date, currentDate)
+    //     .input('currentTime', sql.NVarChar, currentTime)
+    //     .query(`SELECT * FROM Shifts 
+    //              WHERE userId = @userId 
+    //              AND shiftDate = @currentDate 
+    //              AND CAST(startTime AS NVARCHAR) <= @currentTime 
+    //              AND CAST(endTime AS NVARCHAR) >= @currentTime`);
+    //   if (dailyShift.recordset.length > 0) {
+    //     shiftRecord = dailyShift.recordset[0];
+    //   }
+    // }
+    // 
+    // if (!shiftRecord) {
+    //   return res.status(400).json({ error: 'Bạn không có ca làm việc nào trong khoảng thời gian này!' });
+    // }
     
     // Handle base64 image and save to uploads folder
     if (photoUri && photoUri.startsWith('data:image')) {
@@ -2077,6 +2205,8 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
     const users = await pool.request().query("SELECT id, allowanceCoefficient FROM Users WHERE (role = 'employee' OR role = 'leader') AND status = 'approved' AND isActive = 1");
     console.log('[PAYROLL] Found users:', users.recordset.length);
 
+    const config = await getSystemConfig();
+    
     for (const u of users.recordset) {
       console.log('[PAYROLL] Processing user:', u.id);
       const userId = u.id;
@@ -2187,10 +2317,10 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
       if (shifts.length > 0) {
         for (const s of shifts) {
           console.log('[PAYROLL] Processing shift:', s.id, 'targetId:', s.targetId, 'ratePerHour:', s.ratePerHour);
-          if (!s.targetId || !s.ratePerHour) {
-            console.log('[PAYROLL] SKIPPING shift - no targetId or ratePerHour');
-            continue;
-          }
+          // Nếu không có targetId hoặc ratePerHour, dùng giá trị mặc định
+          const rate = s.ratePerHour ? parseFloat(s.ratePerHour) : (parseFloat(config.basicSalaryFixed || '6000000.00') / (parseInt(config.standardWorkDays || '26', 10) * 8));
+          const nightMul = s.nightRateMultiplier ? parseFloat(s.nightRateMultiplier) : 1.3;
+          const otMul = s.otRateMultiplier ? parseFloat(s.otRateMultiplier) : 1.5;
 
           const startAt = vnDateTimeToUtc(s.shiftDate, s.startTime);
           let endAt = vnDateTimeToUtc(s.shiftDate, s.endTime);
@@ -2220,9 +2350,9 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
           addFromInterval({
             start: inC.checkTime,
             end: outC.checkTime,
-            rate: parseFloat(s.ratePerHour) || 0,
-            nightMul: parseFloat(s.nightRateMultiplier) || 1.3,
-            otMul: parseFloat(s.otRateMultiplier) || 1.5,
+            rate: rate,
+            nightMul: nightMul,
+            otMul: otMul,
             scheduledStart: startAt,
             scheduledEnd: endAt,
           });
@@ -2264,7 +2394,6 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
       const normalHours = Math.max(0, Math.round(((totalMinutes - otMinutes) / 60) * 100) / 100);
       const nightHours = Math.round((nightMinutes / 60) * 100) / 100;
 
-      const config = await getSystemConfig();
       const basicSalaryFixed = parseFloat(config.basicSalaryFixed || '6000000.00');
       const standardWorkDays = parseInt(config.standardWorkDays || '26', 10);
       const actualWorkDays = workedDaysSet.size;
@@ -2285,6 +2414,7 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
       const lateDeduction = lateMinutes * (basicSalaryFixed / (standardWorkDays * 8 * 60));
       const unapprovedLeaveDeduction = unapprovedLeaveDays * (basicSalaryFixed / standardWorkDays);
       
+      // Kết hợp cả hai cách tính lương: lương cố định + phụ cấp + tăng ca + chuyên cần - phạt
       const totalSalaryNewRules = Math.max(0, Math.round(
         basicSalaryFixed + 
         allowance + 
@@ -2294,6 +2424,10 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
         lateDeduction - 
         unapprovedLeaveDeduction
       ));
+      // Hoặc dùng lương tính từ ca làm (nếu có) + các phụ cấp khác - bạn chọn cách nào hợp lý hơn
+      // const totalSalaryFromShifts = Math.max(0, Math.round(
+      //   baseSalary + otSalary + nightSalary + allowance + nightShiftAllowance + attendanceBonus - penalty
+      // ));
       let totalSalary = totalSalaryNewRules;
 
       console.log('[PAYROLL] User', userId, 'Calculated (NEW RULES):', { 
@@ -3006,9 +3140,91 @@ app.get('/api/admin/shifts', authMiddleware, adminOrLeaderMiddleware, async (req
   }
 });
 
+// ============== HÀM HỖ TRỢ KIỂM TRA CA LÀM ==============
+
+/** Chuyển thời gian HH:MM thành phút */
+function timeToMinutes(timeStr) {
+  if (!timeStr) return 0;
+  const [hours, minutes] = timeStr.split(':').map(Number);
+  return hours * 60 + minutes;
+}
+
+/** Kiểm tra trùng lặp thời gian giữa 2 ca */
+function checkTimeOverlap(existingShifts, newStartTime, newEndTime, newDate, excludeShiftId = null) {
+  const newStart = timeToMinutes(newStartTime);
+  const newEnd = timeToMinutes(newEndTime);
+  const isNightShift = newEnd <= newStart;
+
+  for (const shift of existingShifts) {
+    if (excludeShiftId && shift.id === excludeShiftId) continue;
+    if (shift.shiftDate !== newDate) continue;
+
+    const existingStart = timeToMinutes(shift.startTime);
+    const existingEnd = timeToMinutes(shift.endTime);
+    const existingIsNightShift = existingEnd <= existingStart;
+
+    let overlaps = false;
+
+    if (!isNightShift && !existingIsNightShift) {
+      overlaps = !(newEnd <= existingStart || newStart >= existingEnd);
+    } else if (isNightShift && !existingIsNightShift) {
+      overlaps = !(24 * 60 <= existingStart || newStart >= existingEnd);
+    } else if (!isNightShift && existingIsNightShift) {
+      overlaps = !(newEnd <= 0 || 0 >= existingEnd);
+    } else {
+      overlaps = true;
+    }
+
+    if (overlaps) {
+      return {
+        valid: false,
+        reason: 'overlap',
+        message: `Ca làm mới trùng lặp thời gian với ca "${shift.name}" (${shift.startTime} - ${shift.endTime})`,
+        conflictingShift: shift
+      };
+    }
+  }
+  return { valid: true };
+}
+
+/** Kiểm tra thời gian nghỉ giữa các ca */
+function checkRestTime(existingShifts, newStartTime, newDate, restHours = 8) {
+  const restMinutes = restHours * 60;
+  
+  function dateToMinutes(dateStr) {
+    const [year, month, day] = dateStr.split('-').map(Number);
+    return new Date(year, month - 1, day).getTime() / (1000 * 60);
+  }
+
+  const newStartMinutes = dateToMinutes(newDate) + timeToMinutes(newStartTime);
+
+  for (const shift of existingShifts) {
+    const shiftDateMinutes = dateToMinutes(shift.shiftDate);
+    const shiftEndMinutes = shiftDateMinutes + timeToMinutes(shift.endTime);
+    const actualEndMinutes = shift.endTime <= shift.startTime 
+      ? shiftEndMinutes + 24 * 60 
+      : shiftEndMinutes;
+
+    const timeBetween = newStartMinutes - actualEndMinutes;
+    
+    if (timeBetween > 0 && timeBetween < restMinutes) {
+      const hoursAvailable = Math.round(timeBetween / 60 * 10) / 10;
+      return {
+        valid: false,
+        reason: 'insufficient_rest',
+        message: `Thời gian nghỉ giữa ca "${shift.name}" và ca mới chỉ là ${hoursAvailable} tiếng (yêu cầu ${restHours} tiếng)`,
+        restTimeNeeded: restHours,
+        restTimeAvailable: hoursAvailable,
+        previousShift: shift
+      };
+    }
+  }
+  return { valid: true };
+}
+
 app.post('/api/admin/shifts', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
   try {
-    const { name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, shiftDates, status } = req.body;
+    const { name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, shiftDates, status, skipWarnings } = req.body;
     const pool = await getPool();
     
     const formatTime = (timeStr) => {
@@ -3025,25 +3241,40 @@ app.post('/api/admin/shifts', authMiddleware, adminOrLeaderMiddleware, async (re
 
     const datesToProcess = shiftDates && Array.isArray(shiftDates) ? shiftDates : [shiftDate];
     
+    // Lấy tất cả ca làm hiện có của nhân viên (nếu có) để kiểm tra
+    let allExistingShifts = [];
+    if (userId) {
+      const allShiftsRes = await pool.request()
+        .input('userId', sql.Int, userId)
+        .query('SELECT * FROM Shifts WHERE userId = @userId ORDER BY shiftDate, startTime');
+      allExistingShifts = allShiftsRes.recordset;
+    }
+    
+    const createdShifts = [];
+    const warnings = [];
+    const errors = [];
+    
     for (let i = 0; i < datesToProcess.length; i++) {
       const currentDate = datesToProcess[i];
       
-      // Kiểm tra xem nhân viên đã có ca làm việc nào trong ngày này chưa
       if (userId) {
-        const existingShift = await pool.request()
-          .input('userId', sql.Int, userId)
-          .input('shiftDate', sql.Date, currentDate)
-          .query('SELECT * FROM Shifts WHERE userId = @userId AND shiftDate = @shiftDate');
-        
-        if (existingShift.recordset.length > 0) {
-          console.log(`[SHIFT] User ${userId} already has a shift on ${currentDate}, skipping...`);
+        // Kiểm tra trùng lặp thời gian
+        const overlapCheck = checkTimeOverlap(allExistingShifts, formattedStartTime, formattedEndTime, currentDate);
+        if (!overlapCheck.valid) {
+          errors.push({ date: currentDate, message: overlapCheck.message });
           continue;
+        }
+        
+        // Kiểm tra thời gian nghỉ
+        const restCheck = checkRestTime(allExistingShifts, formattedStartTime, currentDate, 8);
+        if (!restCheck.valid && !skipWarnings) {
+          warnings.push({ date: currentDate, message: restCheck.message });
         }
       }
       
       const codeResult = await pool.request().query("SELECT COUNT(*) as cnt FROM Shifts");
       const count = codeResult.recordset[0].cnt;
-      const shiftCode = `CA${String(count + 1).padStart(3, '0')}`;
+      const shiftCode = `CA${String(count + 1 + createdShifts.length).padStart(3, '0')}`;
       
       await pool.request()
         .input('code', sql.NVarChar, shiftCode)
@@ -3069,6 +3300,8 @@ app.post('/api/admin/shifts', authMiddleware, adminOrLeaderMiddleware, async (re
                 WHERE s.shiftCode = @code`);
       const newShift = shiftResult.recordset[0];
       if (newShift) {
+        createdShifts.push(newShift);
+        allExistingShifts.push(newShift);
         broadcastEvent('shift:created', newShift);
       }
       
@@ -3088,7 +3321,20 @@ app.post('/api/admin/shifts', authMiddleware, adminOrLeaderMiddleware, async (re
       }
     }
     
-    res.json({ message: 'Tạo ca làm thành công' });
+    // Trả về kết quả
+    const response = {
+      message: errors.length > 0 
+        ? `Đã tạo ${createdShifts.length} ca làm, có ${errors.length} lỗi và ${warnings.length} cảnh báo`
+        : warnings.length > 0
+        ? `Đã tạo ${createdShifts.length} ca làm, có ${warnings.length} cảnh báo`
+        : `Đã tạo ${createdShifts.length} ca làm thành công`,
+      createdCount: createdShifts.length,
+      createdShifts,
+      warnings,
+      errors
+    };
+    
+    res.json(response);
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -3097,8 +3343,9 @@ app.post('/api/admin/shifts', authMiddleware, adminOrLeaderMiddleware, async (re
 
 app.put('/api/admin/shifts/:id', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
   try {
-    const { name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, status } = req.body;
+    const { name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, status, skipWarnings } = req.body;
     const pool = await getPool();
+    const shiftId = parseInt(req.params.id, 10);
     
     const formatTime = (timeStr) => {
       if (!timeStr) return null;
@@ -3109,18 +3356,54 @@ app.put('/api/admin/shifts/:id', authMiddleware, adminOrLeaderMiddleware, async 
       return timeStr;
     };
 
-    const formattedStartTime = startTime ? formatTime(startTime) : null;
-    const formattedEndTime = endTime ? formatTime(endTime) : null;
+    // Lấy thông tin ca làm cũ
+    const oldShiftRes = await pool.request()
+      .input('id', sql.Int, shiftId)
+      .query('SELECT * FROM Shifts WHERE id = @id');
+    const oldShift = oldShiftRes.recordset[0];
+    
+    if (!oldShift) {
+      return res.status(404).json({ error: 'Không tìm thấy ca làm' });
+    }
+
+    const formattedStartTime = startTime ? formatTime(startTime) : oldShift.startTime;
+    const formattedEndTime = endTime ? formatTime(endTime) : oldShift.endTime;
+    const finalUserId = userId !== undefined ? userId : oldShift.userId;
+    const finalShiftDate = shiftDate || oldShift.shiftDate;
+    
+    // Kiểm tra validation nếu có thay đổi về userId, thời gian hoặc ngày
+    if (finalUserId) {
+      const allShiftsRes = await pool.request()
+        .input('userId', sql.Int, finalUserId)
+        .query('SELECT * FROM Shifts WHERE userId = @userId ORDER BY shiftDate, startTime');
+      const allExistingShifts = allShiftsRes.recordset;
+      
+      // Kiểm tra trùng lặp (loại trừ chính ca này)
+      const overlapCheck = checkTimeOverlap(allExistingShifts, formattedStartTime, formattedEndTime, finalShiftDate, shiftId);
+      if (!overlapCheck.valid) {
+        return res.status(400).json({ 
+          error: overlapCheck.message,
+          reason: overlapCheck.reason,
+          conflictingShift: overlapCheck.conflictingShift
+        });
+      }
+      
+      // Kiểm tra thời gian nghỉ
+      const restCheck = checkRestTime(allExistingShifts, formattedStartTime, finalShiftDate, 8);
+      if (!restCheck.valid && !skipWarnings) {
+        // Chỉ cảnh báo, không chặn nếu có skipWarnings
+      }
+    }
 
     await pool.request()
-      .input('id', sql.Int, req.params.id)
+      .input('id', sql.Int, shiftId)
       .input('name', sql.NVarChar, name || null)
       .input('startTime', sql.NVarChar, formattedStartTime)
       .input('endTime', sql.NVarChar, formattedEndTime)
       .input('isNight', sql.Bit, isNightShift !== undefined ? isNightShift : null)
       .input('isOT', sql.Bit, isOvertime !== undefined ? isOvertime : null)
       .input('targetId', sql.Int, targetId || null)
-      .input('userId', sql.Int, userId || null)
+      .input('userId', sql.Int, userId !== undefined ? userId : null)
       .input('shiftDate', sql.Date, shiftDate || null)
       .input('status', sql.NVarChar, status || null)
       .query(`UPDATE Shifts 
@@ -3456,6 +3739,444 @@ app.post('/api/assignments/:userId/revoke', authMiddleware, adminOrLeaderMiddlew
       .input('userId', sql.Int, req.params.userId)
       .query(`UPDATE TargetAssignments SET status = 'inactive', revokedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE userId = @userId AND status = 'active'`);
     res.json({ message: 'Hủy điều động thành công' });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ============== API HỆ THỐNG LỊCH LÀM MỚI ==============
+
+// API: Cập nhật các mẫu ca làm (đồng bộ giờ đúng)
+app.post('/api/shift-templates/sync', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    await pool.request().query(`
+      MERGE INTO ShiftTemplates AS target
+      USING (VALUES 
+        (1, N'Ca sáng', '06:00:00', '14:00:00', 0),
+        (2, N'Ca chiều', '14:00:00', '22:00:00', 0),
+        (3, N'Ca đêm', '22:00:00', '06:00:00', 1)
+      ) AS source (id, name, startTime, endTime, isNightShift)
+      ON target.id = source.id
+      WHEN MATCHED THEN
+        UPDATE SET 
+          name = source.name,
+          startTime = source.startTime,
+          endTime = source.endTime,
+          isNightShift = source.isNightShift
+      WHEN NOT MATCHED THEN
+        INSERT (name, startTime, endTime, isNightShift)
+        VALUES (source.name, source.startTime, source.endTime, source.isNightShift);
+    `);
+    console.log("✅ Shift templates synchronized manually");
+    res.json({ message: 'Đã đồng bộ các mẫu ca làm thành công' });
+  } catch (e) {
+    console.error("❌ Error syncing shift templates:", e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// API: Lấy danh sách mẫu ca làm
+app.get('/api/shift-templates', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request().query('SELECT * FROM ShiftTemplates WHERE isActive = 1 ORDER BY id');
+    
+    // Định dạng thời gian cho tất cả các mẫu
+    function formatTimeField(timeVal) {
+      if (timeVal instanceof Date) {
+        const h = String(timeVal.getUTCHours()).padStart(2, '0');
+        const m = String(timeVal.getUTCMinutes()).padStart(2, '0');
+        const s = String(timeVal.getUTCSeconds()).padStart(2, '0');
+        return `${h}:${m}:${s}`;
+      }
+      return String(timeVal || '');
+    }
+    
+    const formattedData = result.recordset.map(row => ({
+      ...row,
+      startTime: formatTimeField(row.startTime),
+      endTime: formatTimeField(row.endTime)
+    }));
+    
+    res.json(formattedData);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// API: Lấy tất cả phân ca theo tháng
+app.get('/api/shift-assignments/:monthYear', authMiddleware, async (req, res) => {
+  try {
+    const { monthYear } = req.params;
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('monthYear', sql.NVarChar, monthYear)
+      .query(`
+        SELECT esa.*, 
+               st.name as shiftName, st.startTime, st.endTime, st.isNightShift,
+               u.fullName, u.userCode, u.phone,
+               t.name as targetName
+        FROM EmployeeShiftAssignments esa
+        LEFT JOIN ShiftTemplates st ON esa.shiftTemplateId = st.id
+        LEFT JOIN Users u ON esa.userId = u.id
+        LEFT JOIN Targets t ON esa.targetId = t.id
+        WHERE esa.monthYear = @monthYear
+        ORDER BY u.fullName
+      `);
+    
+    // Định dạng thời gian cho tất cả các bản ghi
+    function formatTimeField(timeVal) {
+      if (timeVal instanceof Date) {
+        const h = String(timeVal.getUTCHours()).padStart(2, '0');
+        const m = String(timeVal.getUTCMinutes()).padStart(2, '0');
+        const s = String(timeVal.getUTCSeconds()).padStart(2, '0');
+        return `${h}:${m}:${s}`;
+      }
+      return String(timeVal || '');
+    }
+    
+    const formattedData = result.recordset.map(row => ({
+      ...row,
+      startTime: formatTimeField(row.startTime),
+      endTime: formatTimeField(row.endTime)
+    }));
+    
+    res.json(formattedData);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// API: Lấy phân ca của bản thân theo tháng
+app.get('/api/my-shift-assignments/:monthYear', authMiddleware, async (req, res) => {
+  try {
+    const { monthYear } = req.params;
+    console.log('📋 [API] Getting shift assignment for user:', req.user.id, 'monthYear:', monthYear);
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('userId', sql.Int, req.user.id)
+      .input('monthYear', sql.NVarChar, monthYear)
+      .query(`
+        SELECT esa.*, 
+               st.name as shiftName, st.startTime, st.endTime, st.isNightShift,
+               t.name as targetName
+        FROM EmployeeShiftAssignments esa
+        LEFT JOIN ShiftTemplates st ON esa.shiftTemplateId = st.id
+        LEFT JOIN Targets t ON esa.targetId = t.id
+        WHERE esa.userId = @userId AND esa.monthYear = @monthYear
+      `);
+    
+    console.log('📋 [API] Found shift assignment:', result.recordset[0]);
+    
+    // Định dạng startTime và endTime nếu là Date object - KHÔNG dùng múi giờ!
+    let assignment = result.recordset[0] || null;
+    if (assignment) {
+      function formatTimeField(timeVal) {
+        if (timeVal instanceof Date) {
+          // Lấy giá trị tuyệt đối từ Date object, KHÔNG dùng múi giờ local!
+          // Vì mssql trả về TIME như Date với ngày 1900-01-01
+          const h = String(timeVal.getUTCHours()).padStart(2, '0');
+          const m = String(timeVal.getUTCMinutes()).padStart(2, '0');
+          const s = String(timeVal.getUTCSeconds()).padStart(2, '0');
+          return `${h}:${m}:${s}`;
+        }
+        return String(timeVal || '');
+      }
+      assignment.startTime = formatTimeField(assignment.startTime);
+      assignment.endTime = formatTimeField(assignment.endTime);
+    }
+    
+    res.json(assignment);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// API: Lấy ca làm của bản thân theo tháng
+app.get('/api/my-shifts/:monthYear', authMiddleware, async (req, res) => {
+  try {
+    const { monthYear } = req.params;
+    const [month, year] = String(monthYear).split('/');
+    const monthStart = `${year}-${month}-01`;
+    const monthEnd = `${year}-${String(parseInt(month) + 1).padStart(2, '0')}-01`;
+    
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('userId', sql.Int, req.user.id)
+      .input('startDate', sql.Date, monthStart)
+      .input('endDate', sql.Date, monthEnd)
+      .query(`
+        SELECT s.*, t.name as targetName
+        FROM Shifts s
+        LEFT JOIN Targets t ON s.targetId = t.id
+        WHERE s.userId = @userId 
+          AND s.shiftDate >= @startDate 
+          AND s.shiftDate < @endDate
+        ORDER BY s.shiftDate ASC
+      `);
+    res.json(result.recordset);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// API: Thêm/cập nhật phân ca cho nhân viên
+app.post('/api/shift-assignments', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const { assignments, monthYear } = req.body;
+    const pool = await getPool();
+    const results = [];
+    
+    const [month, year] = String(monthYear).split('/');
+    const startDate = new Date(parseInt(year), parseInt(month) - 1, 1);
+    const endDate = new Date(parseInt(year), parseInt(month), 1);
+    const numDays = new Date(parseInt(year), parseInt(month), 0).getDate();
+    
+    const userIds = [];
+    
+    for (const assignment of assignments) {
+      const { userId, shiftTemplateId, targetId, overtimeHours } = assignment;
+      userIds.push(userId);
+      
+      // Get shift template details
+      const templateRes = await pool.request()
+        .input('id', sql.Int, shiftTemplateId)
+        .query('SELECT * FROM ShiftTemplates WHERE id = @id');
+      const template = templateRes.recordset[0];
+      console.log('📋 Template data:', template);
+      console.log('📋 template.startTime type:', typeof template.startTime, 'value:', template.startTime);
+      console.log('📋 template.endTime type:', typeof template.endTime, 'value:', template.endTime);
+      if (!template) {
+        continue;
+      }
+      
+      // Định dạng thời gian từ đối tượng Date (mssql trả về TIME như Date)
+      function formatTimeFromDate(timeValue) {
+        if (timeValue instanceof Date) {
+          // Lấy giờ, phút, giây từ Date
+          const hours = String(timeValue.getHours()).padStart(2, '0');
+          const minutes = String(timeValue.getMinutes()).padStart(2, '0');
+          const seconds = String(timeValue.getSeconds()).padStart(2, '0');
+          return `${hours}:${minutes}:${seconds}`;
+        }
+        // Nếu đã là string, đảm bảo có :ss
+        let timeStr = String(timeValue);
+        if (timeStr.length === 5 && timeStr.includes(':')) {
+          return timeStr + ':00';
+        }
+        return timeStr;
+      }
+      
+      const startTimeStr = formatTimeFromDate(template.startTime);
+      const endTimeStr = formatTimeFromDate(template.endTime);
+      console.log('✅ Formatted times:', { startTimeStr, endTimeStr });
+      
+      // Kiểm tra xem đã có phân ca cho nhân viên này tháng này chưa
+      const existing = await pool.request()
+        .input('userId', sql.Int, userId)
+        .input('monthYear', sql.NVarChar, monthYear)
+        .query('SELECT * FROM EmployeeShiftAssignments WHERE userId = @userId AND monthYear = @monthYear');
+      
+      if (existing.recordset.length > 0) {
+        // Cập nhật
+        await pool.request()
+          .input('id', sql.Int, existing.recordset[0].id)
+          .input('shiftTemplateId', sql.Int, shiftTemplateId)
+          .input('targetId', sql.Int, targetId || null)
+          .input('overtimeHours', sql.Int, overtimeHours || 0)
+          .input('assignedBy', sql.Int, req.user.id)
+          .query(`
+            UPDATE EmployeeShiftAssignments 
+            SET shiftTemplateId = @shiftTemplateId, 
+                targetId = @targetId,
+                overtimeHours = @overtimeHours,
+                assignedBy = @assignedBy,
+                assignedAt = GETDATE()
+            WHERE id = @id
+          `);
+        results.push({ userId, action: 'updated' });
+      } else {
+        // Thêm mới
+        await pool.request()
+          .input('userId', sql.Int, userId)
+          .input('shiftTemplateId', sql.Int, shiftTemplateId)
+          .input('monthYear', sql.NVarChar, monthYear)
+          .input('targetId', sql.Int, targetId || null)
+          .input('overtimeHours', sql.Int, overtimeHours || 0)
+          .input('assignedBy', sql.Int, req.user.id)
+          .query(`
+            INSERT INTO EmployeeShiftAssignments (userId, shiftTemplateId, monthYear, targetId, overtimeHours, assignedBy)
+            VALUES (@userId, @shiftTemplateId, @monthYear, @targetId, @overtimeHours, @assignedBy)
+          `);
+        results.push({ userId, action: 'created' });
+      }
+      
+      // Trước khi xóa Shifts, cập nhật CheckIns để set shiftId = NULL (vì ràng buộc khóa ngoại)
+      const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
+      const monthEnd = `${year}-${String(parseInt(month) + 1).padStart(2, '0')}-01`;
+      
+      // Cập nhật CheckIns bằng JOIN (an toàn, không nối chuỗi)
+      await pool.request()
+        .input('userId', sql.Int, userId)
+        .input('startDate', sql.Date, monthStart)
+        .input('endDate', sql.Date, monthEnd)
+        .query(`
+          UPDATE CheckIns 
+          SET shiftId = NULL 
+          WHERE shiftId IN (
+            SELECT id FROM Shifts 
+            WHERE userId = @userId 
+            AND shiftDate >= @startDate 
+            AND shiftDate < @endDate
+          )
+        `);
+      
+      // Bây giờ mới xóa Shifts
+      await pool.request()
+        .input('userId', sql.Int, userId)
+        .input('startDate', sql.Date, monthStart)
+        .input('endDate', sql.Date, monthEnd)
+        .query('DELETE FROM Shifts WHERE userId = @userId AND shiftDate >= @startDate AND shiftDate < @endDate');
+      
+      // Generate shifts for all days in the month
+      const codeResult = await pool.request().query("SELECT ISNULL(MAX(id), 0) as maxId FROM Shifts");
+      let shiftCodeCount = codeResult.recordset[0].maxId;
+      
+      for (let day = 1; day <= numDays; day++) {
+        const shiftDate = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const shiftCode = `CA${String(shiftCodeCount + 1).padStart(3, '0')}`;
+        shiftCodeCount++;
+        
+        console.log('📝 Inserting shift:', {
+          shiftCode,
+          name: template.name,
+          startTimeStr,
+          endTimeStr,
+          isNightShift: template.isNightShift || 0,
+          targetId,
+          userId,
+          shiftDate
+        });
+        
+        await pool.request()
+          .input('code', sql.NVarChar, shiftCode)
+          .input('name', sql.NVarChar, template.name)
+          .input('startTime', sql.NVarChar, startTimeStr)
+          .input('endTime', sql.NVarChar, endTimeStr)
+          .input('isNight', sql.Bit, template.isNightShift || 0)
+          .input('targetId', sql.Int, targetId || null)
+          .input('userId', sql.Int, userId)
+          .input('shiftDate', sql.Date, shiftDate)
+          .query(`INSERT INTO Shifts (shiftCode, name, startTime, endTime, isNightShift, isOvertime, targetId, userId, shiftDate, status)
+                   VALUES (@code, @name, CAST(@startTime AS TIME), CAST(@endTime AS TIME), @isNight, 0, @targetId, @userId, @shiftDate, 'scheduled')`);
+      }
+    }
+    
+    // Broadcast event to sync with employees - gửi cho tất cả userIds sau khi hoàn thành
+    for (const userId of userIds) {
+      broadcastEvent('shiftAssignment:updated', { userId, monthYear });
+    }
+    
+    res.json({ 
+      message: `Đã cập nhật phân ca cho ${results.length} nhân viên`,
+      results 
+    });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// API: Xóa tất cả phân ca và ca làm (temporary để xóa dữ liệu mẫu)
+app.delete('/api/shift-assignments', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    
+    // Xóa tất cả Shifts trước (vì có ràng buộc khóa ngoại)
+    await pool.request().query('DELETE FROM Shifts');
+    // Xóa tất cả EmployeeShiftAssignments
+    await pool.request().query('DELETE FROM EmployeeShiftAssignments');
+    
+    res.json({ message: 'Đã xóa tất cả phân ca và ca làm' });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// API: Xóa phân ca
+app.delete('/api/shift-assignments/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    
+    // Get the assignment first to get userId and monthYear
+    const assignmentRes = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT * FROM EmployeeShiftAssignments WHERE id = @id');
+    const assignment = assignmentRes.recordset[0];
+    
+    if (assignment) {
+      // Delete corresponding Shifts
+      const [month, year] = String(assignment.monthYear).split('/');
+      const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
+      const monthEnd = `${year}-${String(parseInt(month) + 1).padStart(2, '0')}-01`;
+      await pool.request()
+        .input('userId', sql.Int, assignment.userId)
+        .input('startDate', sql.Date, monthStart)
+        .input('endDate', sql.Date, monthEnd)
+        .query('DELETE FROM Shifts WHERE userId = @userId AND shiftDate >= @startDate AND shiftDate < @endDate');
+    }
+    
+    // Delete the assignment
+    await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('DELETE FROM EmployeeShiftAssignments WHERE id = @id');
+      
+    res.json({ message: 'Đã xóa phân ca' });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// API: Lấy danh sách yêu cầu của bản thân
+app.get('/api/requests/my', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('userId', sql.Int, req.user.id)
+      .query(`SELECT * FROM Requests WHERE userId = @userId ORDER BY createdAt DESC`);
+    res.json(result.recordset);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// API: Tạo yêu cầu mới
+app.post('/api/requests', authMiddleware, async (req, res) => {
+  try {
+    const { requestType, title, description, requestDate } = req.body;
+    const pool = await getPool();
+    
+    await pool.request()
+      .input('userId', sql.Int, req.user.id)
+      .input('requestType', sql.NVarChar, requestType)
+      .input('title', sql.NVarChar, title)
+      .input('description', sql.NVarChar, description)
+      .input('requestDate', sql.Date, requestDate)
+      .query(`
+        INSERT INTO Requests (userId, requestType, title, description, requestDate, status)
+        VALUES (@userId, @requestType, @title, @description, @requestDate, 'pending')
+      `);
+    
+    res.json({ message: 'Đã tạo yêu cầu' });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });

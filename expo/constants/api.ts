@@ -17,9 +17,10 @@ const getBaseUrl = (): string => {
       return `http://${ip}:3001/api`;
     }
     // Fallback IP (thay bằng IP của bạn nếu cần)
-    return "http://192.168.111.107:3001/api";
+    return "http://192.168.111.103:3001/api";
   }
 };
+
 
 // ======================
 // Bước 2: Khai báo BASE_URL sau khi có hàm
@@ -114,6 +115,13 @@ export const API = {
     SHIFT: (id: number) => `${BASE_URL}/admin/shifts/${id}`,
     CHECKIN_HISTORY: `${BASE_URL}/admin/checkin-history`,
     CHECKIN_DELETE: (id: number) => `${BASE_URL}/admin/checkins/${id}`,
+  },
+  SHIFT_ASSIGNMENTS: {
+    LIST: (monthYear: string) => `${BASE_URL}/shift-assignments/${encodeURIComponent(monthYear)}`,
+    ME: (monthYear: string) => `${BASE_URL}/my-shift-assignments/${encodeURIComponent(monthYear)}`,
+    MY_SHIFTS: (monthYear: string) => `${BASE_URL}/my-shifts/${encodeURIComponent(monthYear)}`,
+    CREATE: `${BASE_URL}/shift-assignments`,
+    DELETE: (id: number) => `${BASE_URL}/shift-assignments/${id}`,
   },
 };
 

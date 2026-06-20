@@ -1,7 +1,8 @@
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
+import { useRealtimeData } from "@/hooks/useRealtimeData";
 import { useFocusEffect } from "expo-router";
-import React, { useState, useCallback, useRef, useMemo } from "react";
+import React, { useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -15,42 +16,15 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
-import { CalendarDays, Clock, MapPin, FileText, Send, X, ChevronDown } from "lucide-react-native";
+import { CalendarDays, Clock, FileText, Send, X, ChevronDown } from "lucide-react-native";
 import { API } from "@/constants/api";
-import { notify } from "@/utils/notify";
-import VnCalendarPicker from "@/components/VnCalendarPicker";
-import { useRealtimeData } from "@/hooks/useRealtimeData";
-import {
-  formatSqlTime,
-  formatRequestApplyDate,
-  formatVietnamDateTime,
-  formatShiftDateLong,
-  formatVietnamTimeNow,
-  formatDateKeyDisplay,
-  parseShiftDateKey,
-  compareDateKeysDesc,
-  compareDateTimeDesc,
-} from "@/utils/dateTime";
-
-interface Shift {
-  id: number;
-  shiftCode: string;
-  name: string;
-  startTime: string;
-  endTime: string;
-  shiftDate: string;
-  targetName: string | null;
-  status: "scheduled" | "confirmed" | "cancelled";
-}
 
 interface Request {
   id: number;
-  userId?: number;
   requestType: "leave" | "swap" | "ot";
   title: string | null;
   description: string | null;
   requestDate: string | null;
-  createdAt?: string | null;
   status: "pending" | "approved" | "rejected";
 }
 
@@ -68,125 +42,91 @@ const STATUS_LABEL: Record<string, { text: string; style: "pending" | "ok" | "re
   rejected: { text: "Từ chối", style: "reject" },
 };
 
+interface MonthlyAssignment {
+  id: number;
+  userId: number;
+  shiftTemplateId: number;
+  monthYear: string;
+  shiftName: string;
+  startTime: string;
+  endTime: string;
+  isNightShift: boolean;
+  overtimeHours?: number;
+  targetName?: string;
+}
+
 export default function ScheduleScreen() {
   const { user } = useAuth();
-  const [shifts, setShifts] = useState<Shift[]>([]);
   const [requests, setRequests] = useState<Request[]>([]);
-  const [isLoadingShifts, setIsLoadingShifts] = useState(true);
-  const [isLoadingRequests, setIsLoadingRequests] = useState(true);
+  const [monthlyAssignment, setMonthlyAssignment] = useState<MonthlyAssignment | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
-  const [calendarVisible, setCalendarVisible] = useState(false);
   const [requestType, setRequestType] = useState<RequestType>("leave");
   const [reason, setReason] = useState("");
-  const [selectedDateKey, setSelectedDateKey] = useState("");
-  const [selectedDateDisplay, setSelectedDateDisplay] = useState("");
-  const [selectedShift, setSelectedShift] = useState<Shift | null>(null);
-  const [otHours, setOtHours] = useState("");
+  const [selectedMonth, setSelectedMonth] = useState("");
+  const [selectedYear, setSelectedYear] = useState("");
 
   useRealtimeData({
-    onShiftCreated: (newShift) => {
-      setShifts(prev => {
-        const exists = prev.some(s => s.id === newShift.id);
-        if (exists) return prev;
-        return [newShift as Shift, ...prev];
-      });
-    },
-    onShiftUpdated: (updatedShift) => {
-      setShifts(prev => prev.map(s => s.id === updatedShift.id ? updatedShift as Shift : s));
-    },
-    onShiftDeleted: (data) => {
-      setShifts(prev => prev.filter(s => s.id !== data.id));
-    },
-    onRequestCreated: (newRequest) => {
-      console.log('📡 Realtime: request:created received:', newRequest);
-      if (String(newRequest.userId) === String(user?.id)) {
-        setRequests(prev => {
-          const exists = prev.some(r => r.id === newRequest.id);
-          if (exists) return prev;
-          const reqToAdd: Request = {
-            id: newRequest.id,
-            userId: newRequest.userId,
-            requestType: newRequest.requestType as any,
-            title: newRequest.title,
-            description: newRequest.description,
-            requestDate: newRequest.requestDate,
-            status: newRequest.status as any,
-            createdAt: newRequest.createdAt,
-          };
-          return [reqToAdd, ...prev];
-        });
+    onShiftAssignmentUpdated: (data) => {
+      if (user && String(data.userId) === user.id && data.monthYear === `${selectedMonth}/${selectedYear}`) {
+        fetchData();
       }
-    },
-    onRequestUpdated: (updatedRequest) => {
-      console.log('📡 Realtime: request:updated received:', updatedRequest);
-      if (String(updatedRequest.userId) === String(user?.id)) {
-        setRequests(prev => prev.map(r => {
-          if (r.id === updatedRequest.id) {
-            return {
-              id: updatedRequest.id,
-              userId: updatedRequest.userId,
-              requestType: updatedRequest.requestType as any,
-              title: updatedRequest.title,
-              description: updatedRequest.description,
-              requestDate: updatedRequest.requestDate,
-              status: updatedRequest.status as any,
-              createdAt: updatedRequest.createdAt,
-            };
-          }
-          return r;
-        }));
-      }
-    },
+    }
   });
 
+  const months = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"];
+  const currentYear = new Date().getFullYear();
+  const years = Array.from({ length: 5 }, (_, i) => (currentYear - 2 + i).toString());
+
+  useFocusEffect(
+    useCallback(() => {
+      const now = new Date();
+      setSelectedMonth(String(now.getMonth() + 1).padStart(2, "0"));
+      setSelectedYear(String(now.getFullYear()));
+    }, [])
+  );
+
+  const formatTime = (timeStr: string) => {
+    if (!timeStr) return '--:--';
+    return timeStr.slice(0, 5);
+  };
+
   const fetchData = useCallback(async () => {
-    if (!user?.token) return;
+    if (!selectedMonth || !selectedYear) return;
     try {
-      setIsLoadingShifts(true);
-      setIsLoadingRequests(true);
+      setIsLoading(true);
+      const monthYear = `${selectedMonth}/${selectedYear}`;
+      console.log('📋 [SCHEDULE] Fetching data for monthYear:', monthYear);
 
-      const [shiftsRes, requestsRes] = await Promise.all([
-        fetch(API.SCHEDULE.LIST, { headers: { Authorization: `Bearer ${user.token}` } }),
-        fetch(API.SCHEDULE.REQUESTS, { headers: { Authorization: `Bearer ${user.token}` } }),
-      ]);
+      const shiftRes = await fetch(API.SHIFT_ASSIGNMENTS.ME(monthYear), {
+        headers: { "Authorization": `Bearer ${user?.token}` },
+      });
 
-      if (shiftsRes.ok) {
-        const data: Shift[] = await shiftsRes.json();
-        const seenShift = new Set<number>();
-        const unique = data.filter((s) => {
-          if (seenShift.has(s.id)) return false;
-          seenShift.add(s.id);
-          return true;
-        });
-        unique.sort((a, b) =>
-          compareDateKeysDesc(parseShiftDateKey(a.shiftDate), parseShiftDateKey(b.shiftDate))
-        );
-        setShifts(unique);
+      console.log('📋 [SCHEDULE] Shift assignment response status:', shiftRes.status);
+      
+      if (shiftRes.ok) {
+        const data = await shiftRes.json();
+        console.log('📋 [SCHEDULE] Shift assignment data:', data);
+        setMonthlyAssignment(data);
+      } else {
+        setMonthlyAssignment(null);
       }
+
+      const requestsRes = await fetch(`${API.BASE_URL}/requests/my`, {
+        headers: { "Authorization": `Bearer ${user?.token}` },
+      });
 
       if (requestsRes.ok) {
-        const data: Request[] = await requestsRes.json();
-        const seenReq = new Set<number>();
-        const filtered = data
-          .filter((r) => ["leave", "swap", "ot"].includes(r.requestType))
-          .filter((r) => {
-            if (seenReq.has(r.id)) return false;
-            seenReq.add(r.id);
-            return true;
-          })
-          .sort((a, b) =>
-            compareDateTimeDesc(String(b.createdAt || b.requestDate), String(a.createdAt || a.requestDate))
-          );
-        setRequests(filtered);
+        const data = await requestsRes.json();
+        setRequests(data);
       }
     } catch (e) {
-      console.error(e);
+      console.error('📋 [SCHEDULE] Error fetching data:', e);
     } finally {
-      setIsLoadingShifts(false);
-      setIsLoadingRequests(false);
+      setIsLoading(false);
     }
-  }, [user?.token]);
+  }, [selectedMonth, selectedYear, user]);
 
   useFocusEffect(
     useCallback(() => {
@@ -195,264 +135,236 @@ export default function ScheduleScreen() {
   );
 
   const handleSubmitRequest = async () => {
-    if (!selectedDateKey) {
-      Alert.alert("Lỗi", "Vui lòng chọn ngày áp dụng trên lịch.");
-      return;
-    }
     if (!reason.trim()) {
       Alert.alert("Lỗi", "Vui lòng nhập lý do.");
-      return;
-    }
-    if (requestType === "swap" && !selectedShift) {
-      Alert.alert("Lỗi", "Vui lòng chọn ca cần đổi.");
-      return;
-    }
-    if (requestType === "ot" && !otHours.trim()) {
-      Alert.alert("Lỗi", "Vui lòng nhập số giờ OT.");
       return;
     }
     if (!user?.token) return;
 
     setIsSubmitting(true);
-    let description = reason.trim();
-    if (requestType === "swap" && selectedShift) {
-      description = `Đổi ca "${selectedShift.name}" ngày ${formatRequestApplyDate(selectedShift.shiftDate)} (${formatSqlTime(selectedShift.startTime)}–${formatSqlTime(selectedShift.endTime)}). Lý do: ${reason}`;
-    } else if (requestType === "ot") {
-      description = `OT ${otHours} giờ ngày ${selectedDateDisplay}. Lý do: ${reason}`;
-    }
-
     try {
-      const response = await fetch(API.SCHEDULE.REQUESTS, {
+      const res = await fetch(`${API.BASE_URL}/requests`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${user.token}`,
+          "Authorization": `Bearer ${user?.token}`
         },
         body: JSON.stringify({
           requestType,
           title: REQUEST_LABEL[requestType],
-          description,
-          requestDate: selectedDateKey,
-        }),
+          description: reason,
+          requestDate: new Date().toISOString().split('T')[0]
+        })
       });
-
-      if (response.ok) {
-        await notify({ title: "Đã gửi yêu cầu", message: "Yêu cầu đã gửi tới quản lý" });
-        Alert.alert("Đã gửi", `Yêu cầu ngày ${selectedDateDisplay} đã gửi lúc ${formatVietnamTimeNow()} (giờ VN).`);
+      
+      if (res.ok) {
+        Alert.alert("Thành công", "Yêu cầu đã được gửi");
         setModalVisible(false);
         setReason("");
-        setSelectedDateKey("");
-        setSelectedDateDisplay("");
-        setSelectedShift(null);
-        setOtHours("");
         fetchData();
       } else {
-        const data = await response.text();
-        Alert.alert("Lỗi", data || "Không thể gửi yêu cầu");
+        Alert.alert("Lỗi", "Không thể gửi yêu cầu");
       }
     } catch (e: any) {
-      Alert.alert("Lỗi", e?.message || "Không thể gửi yêu cầu");
+      Alert.alert("Lỗi", e?.message || "Đã xảy ra lỗi");
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const openRequest = (type: RequestType) => {
-    setRequestType(type);
-    setReason("");
-    setSelectedDateKey("");
-    setSelectedDateDisplay("");
-    setSelectedShift(null);
-    setOtHours("");
-    setModalVisible(true);
+  const getShiftColor = (isNight: boolean) => {
+    return isNight ? Colors.accent : Colors.secondary;
   };
 
-  const sortedRequests = useMemo(() => requests, [requests]);
+  if (isLoading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color={Colors.secondary} />
+        <Text style={styles.loadingText}>Đang tải dữ liệu...</Text>
+      </View>
+    );
+  }
 
   return (
     <>
-      <ScrollView style={styles.container} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
         <View style={styles.header}>
           <Text style={styles.headerTitle}>Lịch làm việc</Text>
-          <Text style={styles.headerSubtitle}>{user?.team}</Text>
-          <Text style={styles.headerTime}>Giờ VN: {formatVietnamTimeNow()}</Text>
+          <Text style={styles.headerTime}>Tháng {selectedMonth}/{selectedYear}</Text>
         </View>
 
-        <View style={styles.requestButtons}>
-          <TouchableOpacity style={[styles.requestBtn, styles.leaveBtn]} onPress={() => openRequest("leave")}>
-            <FileText size={18} color="#fff" />
-            <Text style={styles.requestBtnText}>Xin nghỉ</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.requestBtn, styles.swapBtn]} onPress={() => openRequest("swap")}>
-            <Clock size={18} color="#fff" />
-            <Text style={styles.requestBtnText}>Đổi ca</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.requestBtn, styles.otBtn]} onPress={() => openRequest("ot")}>
-            <CalendarDays size={18} color="#fff" />
-            <Text style={styles.requestBtnText}>Đăng ký OT</Text>
-          </TouchableOpacity>
+        <View style={styles.monthSelector}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pickerScroll} contentContainerStyle={styles.pickerContent}>
+            {years.map((year) => (
+              <TouchableOpacity
+                key={year}
+                style={[styles.pickerItem, selectedYear === year && styles.pickerItemActive]}
+                onPress={() => setSelectedYear(year)}
+              >
+                <Text style={[styles.pickerItemText, selectedYear === year && styles.pickerItemTextActive]}>{year}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pickerScroll} contentContainerStyle={styles.pickerContent}>
+            {months.map((month) => (
+              <TouchableOpacity
+                key={month}
+                style={[styles.pickerItem, selectedMonth === month && styles.pickerItemActive]}
+                onPress={() => setSelectedMonth(month)}
+              >
+                <Text style={[styles.pickerItemText, selectedMonth === month && styles.pickerItemTextActive]}>T{month}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Yêu cầu của tôi</Text>
-          {isLoadingRequests ? (
-            <ActivityIndicator color={Colors.secondary} style={{ marginVertical: 16 }} />
-          ) : sortedRequests.length === 0 ? (
-            <Text style={styles.emptyHint}>Chưa có yêu cầu nào</Text>
-          ) : (
-            sortedRequests.map((r) => {
-              const st = STATUS_LABEL[r.status] || STATUS_LABEL.pending;
-              return (
-                <View key={`request-${r.id}`} style={styles.requestCard}>
-                  <View style={styles.requestCardHeader}>
-                    <Text style={styles.requestType}>{REQUEST_LABEL[r.requestType]}</Text>
-                    <View style={[styles.statusBadge, st.style === "ok" ? styles.statusOk : st.style === "reject" ? styles.statusReject : styles.statusPending]}>
-                      <Text style={styles.statusText}>{st.text}</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.requestMeta}>
-                    Ngày áp dụng: <Text style={styles.requestMetaBold}>{formatRequestApplyDate(r.requestDate)}</Text>
+          <Text style={styles.sectionTitle}>Ca làm của tôi tháng này</Text>
+          {monthlyAssignment ? (
+            <View 
+              style={[
+                styles.shiftCard, 
+                { 
+                  borderLeftWidth: 4, 
+                  borderLeftColor: getShiftColor(!!monthlyAssignment.isNightShift),
+                  backgroundColor: Colors.surface 
+                }
+              ]}
+            >
+              <View style={[styles.shiftIcon, { backgroundColor: getShiftColor(!!monthlyAssignment.isNightShift) + "20" }]}>
+                <Clock size={28} color={getShiftColor(!!monthlyAssignment.isNightShift)} />
+              </View>
+              <View style={styles.shiftInfo}>
+                <Text style={styles.shiftName}>{monthlyAssignment.shiftName || 'Chưa đặt tên ca'}</Text>
+                <View style={styles.shiftDetail}>
+                  <Clock size={14} color={Colors.textMuted} />
+                  <Text style={styles.shiftTime}>
+                    {formatTime(monthlyAssignment.startTime)} – {formatTime(monthlyAssignment.endTime)}
                   </Text>
-                  
-                  {r.description ? <Text style={styles.requestDesc}>{r.description}</Text> : null}
                 </View>
-              );
-            })
+                {monthlyAssignment.targetName && (
+                  <View style={styles.targetDetail}>
+                    <FileText size={14} color={Colors.secondary} />
+                    <Text style={styles.targetText}>{monthlyAssignment.targetName}</Text>
+                  </View>
+                )}
+                <View style={styles.overtimeDetail}>
+                  <Clock size={14} color={Colors.accent} />
+                  <Text style={styles.overtimeText}>
+                    Tăng ca: {monthlyAssignment.overtimeHours || 0} giờ/tháng
+                  </Text>
+                </View>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyText}>Chưa có phân ca cho tháng này</Text>
+            </View>
           )}
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Ca trực sắp tới</Text>
-          {isLoadingShifts ? (
-            <ActivityIndicator size="large" color={Colors.secondary} style={{ marginVertical: 24 }} />
-          ) : shifts.length === 0 ? (
-            <Text style={styles.emptyHint}>Chưa có ca trực được phân</Text>
-          ) : (
-            shifts.map((shift) => (
-              <View key={`shift-${shift.id}`} style={styles.shiftCard}>
-                <View style={styles.shiftRow}>
-                  <View style={[styles.dateBadge, shift.status === "confirmed" ? styles.confirmedBadge : styles.pendingBadge]}>
-                    <Text style={styles.dateDay}>{formatRequestApplyDate(shift.shiftDate).slice(0, 2)}</Text>
-                    <Text style={styles.dateMonth}>{formatRequestApplyDate(shift.shiftDate).slice(3, 10)}</Text>
-                  </View>
-                  <View style={styles.shiftInfo}>
-                    <Text style={styles.shiftName}>{shift.name}</Text>
-                    <Text style={styles.shiftDateLine}>{formatShiftDateLong(shift.shiftDate)}</Text>
-                    <View style={styles.shiftDetail}>
-                      <Clock size={12} color={Colors.textMuted} />
-                      <Text style={styles.shiftTime}>{formatSqlTime(shift.startTime)} – {formatSqlTime(shift.endTime)}</Text>
-                    </View>
-                    <View style={styles.shiftDetail}>
-                      <MapPin size={12} color={Colors.textMuted} />
-                      <Text style={styles.shiftTarget}>{shift.targetName || "Chưa có địa điểm"}</Text>
-                    </View>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Yêu cầu của tôi</Text>
+            <TouchableOpacity style={styles.addButton} onPress={() => setModalVisible(true)}>
+              <Send size={16} color="#fff" />
+              <Text style={styles.addButtonText}>Gửi yêu cầu</Text>
+            </TouchableOpacity>
+          </View>
+          {requests.length > 0 ? (
+            requests.map((request) => (
+              <View key={request.id} style={styles.requestCard}>
+                <View style={styles.requestHeader}>
+                  <Text style={styles.requestType}>{REQUEST_LABEL[request.requestType as RequestType]}</Text>
+                  <View style={[styles.statusBadge, styles[STATUS_LABEL[request.status].style]]}>
+                    <Text style={styles.statusText}>{STATUS_LABEL[request.status].text}</Text>
                   </View>
                 </View>
+                {request.description && (
+                  <Text style={styles.requestDesc}>{request.description}</Text>
+                )}
+                {request.requestDate && (
+                  <Text style={styles.requestDate}>{request.requestDate}</Text>
+                )}
               </View>
             ))
+          ) : (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyText}>Chưa có yêu cầu nào</Text>
+            </View>
           )}
         </View>
       </ScrollView>
 
-      <Modal visible={modalVisible} animationType="slide" transparent>
-        <KeyboardAvoidingView 
-          style={styles.modalOverlay} 
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          keyboardVerticalOffset={Platform.OS === "ios" ? 60 : 20}
-        >
-          <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled">
-            <View style={styles.modalContent}>
+      <Modal
+        visible={modalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setModalVisible(false)}
+      >
+        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setModalVisible(false)}>
+          <KeyboardAvoidingView 
+            behavior={Platform.OS === "ios" ? "padding" : undefined}
+            style={styles.modalContainer}
+          >
+            <TouchableOpacity activeOpacity={1} style={styles.modalContent}>
               <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>{REQUEST_LABEL[requestType]}</Text>
+                <Text style={styles.modalTitle}>Gửi yêu cầu</Text>
                 <TouchableOpacity onPress={() => setModalVisible(false)}>
-                  <X size={24} color={Colors.textMuted} />
+                  <X size={24} color={Colors.text} />
                 </TouchableOpacity>
               </View>
 
-              <Text style={styles.modalLabel}>Ngày áp dụng</Text>
-              <TouchableOpacity style={styles.datePickerBtn} onPress={() => {
-                setModalVisible(false);
-                setTimeout(() => setCalendarVisible(true), 300);
-              }}>
-                <CalendarDays size={20} color={Colors.secondary} />
-                <Text style={[styles.datePickerText, !selectedDateDisplay && { color: Colors.textMuted }]}>
-                  {selectedDateDisplay || "Chạm để mở lịch chọn ngày"}
-                </Text>
-                <ChevronDown size={18} color={Colors.textMuted} />
-              </TouchableOpacity>
+              <Text style={styles.modalLabel}>Loại yêu cầu</Text>
+              <View style={styles.requestTypeSelector}>
+                {(Object.keys(REQUEST_LABEL) as RequestType[]).map((type) => (
+                  <TouchableOpacity
+                    key={type}
+                    style={[
+                      styles.requestTypeOption,
+                      requestType === type && styles.requestTypeOptionActive
+                    ]}
+                    onPress={() => setRequestType(type)}
+                  >
+                    <Text style={[
+                      styles.requestTypeOptionText,
+                      requestType === type && styles.requestTypeOptionTextActive
+                    ]}>
+                      {REQUEST_LABEL[type]}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
 
-              {requestType === "swap" && (
-                <>
-                  <Text style={styles.modalLabel}>Ca cần đổi</Text>
-                  <ScrollView style={styles.shiftSelector} nestedScrollEnabled>
-                    {shifts.map((shift) => (
-                      <TouchableOpacity
-                        key={`pick-shift-${shift.id}`}
-                        style={[styles.shiftOption, selectedShift?.id === shift.id && styles.shiftOptionSelected]}
-                        onPress={() => setSelectedShift(shift)}
-                      >
-                        <Text style={styles.shiftOptionText}>
-                          {shift.name} · {formatRequestApplyDate(shift.shiftDate)} · {formatSqlTime(shift.startTime)}–{formatSqlTime(shift.endTime)}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
-                </>
-              )}
-
-              {requestType === "ot" && (
-                <>
-                  <Text style={styles.modalLabel}>Số giờ OT</Text>
-                  <TextInput
-                    style={styles.modalInput}
-                    placeholder="VD: 4"
-                    placeholderTextColor={Colors.textMuted}
-                    keyboardType="numeric"
-                    value={otHours}
-                    onChangeText={setOtHours}
-                  />
-                </>
-              )}
-
-              <Text style={styles.modalLabel}>Lý do / Ghi chú</Text>
+              <Text style={styles.modalLabel}>Lý do</Text>
               <TextInput
                 style={[styles.modalInput, styles.textArea]}
-                placeholder="Nhập lý do chi tiết..."
+                placeholder="Nhập lý do..."
                 placeholderTextColor={Colors.textMuted}
-                multiline
-                numberOfLines={4}
                 value={reason}
                 onChangeText={setReason}
+                multiline
+                numberOfLines={4}
               />
 
-              <TouchableOpacity style={styles.submitButton} onPress={handleSubmitRequest} disabled={isSubmitting}>
-                {isSubmitting ? <ActivityIndicator color="#fff" /> : (
+              <TouchableOpacity
+                style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}
+                onPress={handleSubmitRequest}
+                disabled={isSubmitting}
+              >
+                {isSubmitting ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
                   <>
-                    <Send size={18} color="#fff" />
+                    <Send size={20} color="#fff" />
                     <Text style={styles.submitText}>Gửi yêu cầu</Text>
                   </>
                 )}
               </TouchableOpacity>
-            </View>
-          </ScrollView>
-        </KeyboardAvoidingView>
+            </TouchableOpacity>
+          </KeyboardAvoidingView>
+        </TouchableOpacity>
       </Modal>
-
-      <VnCalendarPicker
-        visible={calendarVisible}
-        value={selectedDateKey}
-        title="Chọn ngày áp dụng"
-        onClose={() => {
-          setCalendarVisible(false);
-          setTimeout(() => setModalVisible(true), 300);
-        }}
-        onSelect={(key, display) => {
-          setSelectedDateKey(key);
-          setSelectedDateDisplay(display);
-          setCalendarVisible(false);
-          setTimeout(() => setModalVisible(true), 300);
-        }}
-      />
     </>
   );
 }
@@ -460,59 +372,105 @@ export default function ScheduleScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.primary },
   scroll: { paddingBottom: 32 },
-  header: { paddingHorizontal: 16, paddingTop: 20, paddingBottom: 8 },
-  headerTitle: { fontSize: 22, fontWeight: "800" as const, color: Colors.text },
-  headerSubtitle: { fontSize: 14, color: Colors.textMuted, marginTop: 2 },
-  headerTime: { fontSize: 12, color: Colors.secondary, marginTop: 4, fontWeight: "600" as const },
-  requestButtons: { flexDirection: "row", gap: 10, marginHorizontal: 16, marginBottom: 16 },
-  requestBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 12, borderRadius: 12 },
-  leaveBtn: { backgroundColor: Colors.danger },
-  swapBtn: { backgroundColor: Colors.warning },
-  otBtn: { backgroundColor: Colors.secondary },
-  requestBtnText: { color: "#fff", fontSize: 12, fontWeight: "700" as const },
-  section: { marginHorizontal: 16, marginBottom: 20 },
-  sectionTitle: { fontSize: 16, fontWeight: "700" as const, color: Colors.text, marginBottom: 12 },
-  emptyHint: { color: Colors.textMuted, fontSize: 14, textAlign: "center", paddingVertical: 16 },
-  requestCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: Colors.border,
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.primary },
+  loadingText: { marginTop: 12, color: Colors.textMuted, fontSize: 15 },
+  
+  header: {
+    paddingHorizontal: 16,
+    paddingTop: 20,
+    paddingBottom: 12,
   },
-  requestCardHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 },
-  requestType: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
-  requestMeta: { fontSize: 13, color: Colors.textMuted, marginTop: 2 },
-  requestMetaBold: { color: Colors.text, fontWeight: "600" as const },
-  requestDesc: { fontSize: 12, color: Colors.textMuted, marginTop: 8, lineHeight: 18 },
+  headerTitle: {
+    fontSize: 22,
+    fontWeight: '800' as const,
+    color: Colors.text,
+  },
+  headerTime: {
+    fontSize: 14,
+    color: Colors.secondary,
+    marginTop: 4,
+    fontWeight: '600' as const,
+  },
+
+  monthSelector: { flexDirection: 'row', gap: 12, paddingHorizontal: 16, marginBottom: 16 },
+  pickerScroll: { flexGrow: 0 },
+  pickerContent: { gap: 8 },
+  pickerItem: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: Colors.surface,
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: Colors.border
+  },
+  pickerItemActive: { backgroundColor: 'rgba(0,200,151,0.1)', borderColor: Colors.secondary },
+  pickerItemText: { fontSize: 15, color: Colors.textMuted, fontWeight: '500' },
+  pickerItemTextActive: { color: Colors.secondary, fontWeight: '700' },
+
+  section: { marginHorizontal: 16, marginBottom: 20, backgroundColor: Colors.surface, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: Colors.border },
+  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  sectionTitle: { fontSize: 16, fontWeight: '700' as const, color: Colors.text, marginBottom: 12 },
+
   shiftCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 10,
+    flexDirection: 'row',
+    gap: 16,
+    padding: 18,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: Colors.border,
+    alignItems: 'center'
   },
-  shiftRow: { flexDirection: "row", gap: 12 },
-  dateBadge: { width: 56, borderRadius: 10, alignItems: "center", justifyContent: "center", paddingVertical: 8 },
-  pendingBadge: { backgroundColor: "rgba(244,162,97,0.15)" },
-  confirmedBadge: { backgroundColor: "rgba(42,157,143,0.15)" },
-  dateDay: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
-  dateMonth: { fontSize: 10, fontWeight: "600" as const, color: Colors.textMuted },
+  shiftIcon: { width: 64, height: 64, borderRadius: 16, justifyContent: 'center', alignItems: 'center' },
   shiftInfo: { flex: 1, gap: 4 },
-  shiftName: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
-  shiftDateLine: { fontSize: 12, color: Colors.secondary, fontWeight: "600" as const },
-  shiftDetail: { flexDirection: "row", alignItems: "center", gap: 4 },
-  shiftTime: { fontSize: 13, color: Colors.textMuted },
-  shiftTarget: { fontSize: 12, color: Colors.textMuted, flex: 1 },
-  statusBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  statusPending: { backgroundColor: "rgba(244,162,97,0.2)" },
-  statusOk: { backgroundColor: "rgba(42,157,143,0.2)" },
-  statusReject: { backgroundColor: "rgba(230,57,70,0.15)" },
-  statusText: { fontSize: 11, fontWeight: "700" as const, color: Colors.text },
-  modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" },
-  modalScroll: { flexGrow: 1, justifyContent: "flex-end" },
+  shiftName: { fontSize: 18, fontWeight: '800' as const, color: Colors.text },
+  shiftDetail: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  shiftTime: { fontSize: 15, color: Colors.textMuted, fontWeight: '500' as const },
+  targetDetail: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
+  targetText: { fontSize: 14, color: Colors.secondary, fontWeight: '600' as const },
+  overtimeDetail: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingVertical: 6, paddingHorizontal: 10, backgroundColor: 'rgba(255, 152, 0, 0.1)', borderRadius: 8 },
+  overtimeText: { fontSize: 14, color: Colors.accent, fontWeight: '700' as const },
+
+  emptyCard: {
+    backgroundColor: Colors.surfaceLight,
+    borderRadius: 14,
+    padding: 24,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center'
+  },
+  emptyText: { color: Colors.textMuted, fontSize: 15, textAlign: 'center' },
+
+  addButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Colors.secondary,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12
+  },
+  addButtonText: { color: '#fff', fontSize: 14, fontWeight: '700' as const },
+
+  requestCard: {
+    backgroundColor: Colors.surfaceLight,
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 12
+  },
+  requestHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  requestType: { fontSize: 15, fontWeight: '700' as const, color: Colors.text },
+  statusBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
+  pending: { backgroundColor: 'rgba(255, 193, 7, 0.1)' },
+  ok: { backgroundColor: 'rgba(76, 175, 80, 0.1)' },
+  reject: { backgroundColor: 'rgba(244, 67, 54, 0.1)' },
+  statusText: { fontSize: 12, fontWeight: '700' as const },
+  requestDesc: { fontSize: 14, color: Colors.textMuted, marginBottom: 4 },
+  requestDate: { fontSize: 12, color: Colors.textMuted },
+
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'flex-end' },
+  modalContainer: { flex: 1, justifyContent: 'flex-end' },
   modalContent: {
     backgroundColor: Colors.surface,
     borderTopLeftRadius: 24,
@@ -520,21 +478,9 @@ const styles = StyleSheet.create({
     padding: 20,
     paddingBottom: 36,
   },
-  modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 },
-  modalTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
-  modalLabel: { fontSize: 14, fontWeight: "600" as const, color: Colors.text, marginTop: 12, marginBottom: 6 },
-  datePickerBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    backgroundColor: Colors.surfaceLight,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  datePickerText: { flex: 1, fontSize: 15, color: Colors.text, fontWeight: "600" as const },
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  modalTitle: { fontSize: 18, fontWeight: '800' as const, color: Colors.text },
+  modalLabel: { fontSize: 14, fontWeight: '600' as const, color: Colors.text, marginTop: 12, marginBottom: 6 },
   modalInput: {
     backgroundColor: Colors.surfaceLight,
     borderRadius: 12,
@@ -545,27 +491,34 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  textArea: { height: 100, textAlignVertical: "top" },
+  textArea: { height: 100, textAlignVertical: 'top' },
+  
+  requestTypeSelector: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  requestTypeOption: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: Colors.surfaceLight,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: Colors.border
+  },
+  requestTypeOptionActive: {
+    borderColor: Colors.secondary,
+    backgroundColor: 'rgba(0,200,151,0.1)'
+  },
+  requestTypeOptionText: { fontSize: 13, color: Colors.textMuted, fontWeight: '700' },
+  requestTypeOptionTextActive: { color: Colors.secondary, fontWeight: '800' },
+  
   submitButton: {
     backgroundColor: Colors.secondary,
     borderRadius: 12,
     paddingVertical: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
     marginTop: 20,
   },
-  submitText: { color: "#fff", fontSize: 16, fontWeight: "700" as const },
-  shiftSelector: { maxHeight: 160, marginBottom: 8 },
-  shiftOption: {
-    backgroundColor: Colors.surfaceLight,
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  shiftOptionSelected: { borderColor: Colors.secondary, backgroundColor: "rgba(42,157,143,0.12)" },
-  shiftOptionText: { color: Colors.text, fontSize: 13 },
+  submitButtonDisabled: { backgroundColor: '#555' },
+  submitText: { color: '#fff', fontSize: 16, fontWeight: '700' as const },
 });

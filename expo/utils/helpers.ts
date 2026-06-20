@@ -88,7 +88,7 @@ export const getVietnamDateKey = (timeString: string): string | null => {
   }
 };
 
-export const getValidImageUri = (photoUri: string | null): string | null => {
+export const getValidImageUri = (photoUri: string | null | undefined): string | null => {
   if (!photoUri || photoUri.trim() === "") return null;
   
   try {

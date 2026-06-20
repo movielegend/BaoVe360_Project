@@ -67,6 +67,7 @@ interface UseRealtimeDataOptions {
   onShiftCreated?: (shift: ShiftData) => void;
   onShiftUpdated?: (shift: ShiftData) => void;
   onShiftDeleted?: (data: { id: number }) => void;
+  onShiftAssignmentUpdated?: (data: { userId: number; monthYear: string }) => void;
   onTargetCreated?: (target: TargetData) => void;
   onTargetUpdated?: (target: TargetData) => void;
   onTargetDeleted?: (data: { id: number }) => void;
@@ -85,6 +86,7 @@ export const useRealtimeData = (options: UseRealtimeDataOptions = {}) => {
     onShiftCreated,
     onShiftUpdated,
     onShiftDeleted,
+    onShiftAssignmentUpdated,
     onTargetCreated,
     onTargetUpdated,
     onTargetDeleted,
@@ -154,6 +156,11 @@ export const useRealtimeData = (options: UseRealtimeDataOptions = {}) => {
       onEquipmentUpdated?.(equipment);
     };
 
+    const handleShiftAssignmentUpdated = (data: { userId: number; monthYear: string }) => {
+      console.log('📡 Realtime: shiftAssignment:updated', data);
+      onShiftAssignmentUpdated?.(data);
+    };
+
     const handleEquipmentDeleted = (data: { id: number }) => {
       console.log('📡 Realtime: equipment:deleted', data);
       onEquipmentDeleted?.(data);
@@ -162,6 +169,7 @@ export const useRealtimeData = (options: UseRealtimeDataOptions = {}) => {
     socket.on('shift:created', handleShiftCreated);
     socket.on('shift:updated', handleShiftUpdated);
     socket.on('shift:deleted', handleShiftDeleted);
+    socket.on('shiftAssignment:updated', handleShiftAssignmentUpdated);
     socket.on('target:created', handleTargetCreated);
     socket.on('target:updated', handleTargetUpdated);
     socket.on('target:deleted', handleTargetDeleted);
@@ -176,6 +184,7 @@ export const useRealtimeData = (options: UseRealtimeDataOptions = {}) => {
       socket.off('shift:created', handleShiftCreated);
       socket.off('shift:updated', handleShiftUpdated);
       socket.off('shift:deleted', handleShiftDeleted);
+      socket.off('shiftAssignment:updated', handleShiftAssignmentUpdated);
       socket.off('target:created', handleTargetCreated);
       socket.off('target:updated', handleTargetUpdated);
       socket.off('target:deleted', handleTargetDeleted);
@@ -191,6 +200,7 @@ export const useRealtimeData = (options: UseRealtimeDataOptions = {}) => {
     onShiftCreated,
     onShiftUpdated,
     onShiftDeleted,
+    onShiftAssignmentUpdated,
     onTargetCreated,
     onTargetUpdated,
     onTargetDeleted,
