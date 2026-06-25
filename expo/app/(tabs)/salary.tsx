@@ -7,7 +7,7 @@ import React, { useCallback, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, Platform, Image } from "react-native";
 import { Wallet, Calendar, CheckCircle, XCircle, MapPin, ChevronLeft } from "lucide-react-native";
 import TapImage from "@/components/TapImage";
-import { formatVietnamTime, getValidImageUri, getVietnamDateKey } from "@/utils/helpers";
+import { formatVietnamTime, getPreferredCheckInImageUri, getPreferredCheckInPhotoUri, getVietnamDateKey } from "@/utils/helpers";
 
 interface CheckInFromAPI {
   id: number;
@@ -17,6 +17,8 @@ interface CheckInFromAPI {
   longitude?: number;
   checkTime: string;
   photoUri?: string | null;
+  originalPhotoUri?: string | null;
+  displayPhotoUri?: string | null;
   targetName?: string;
   distanceMeters?: number;
   faceVerified?: boolean;
@@ -410,7 +412,8 @@ export default function SalaryScreen() {
           </View>
         ) : (
           checkIns.map((ci) => {
-            const imageUri = getValidImageUri(ci.photoUri);
+            const imageUri = getPreferredCheckInImageUri(ci);
+            const preferredPhotoUri = getPreferredCheckInPhotoUri(ci);
             return (
               <View key={`checkin-${ci.id}`} style={styles.detailCard}>
                 <View style={styles.detailHeader}>
@@ -426,7 +429,7 @@ export default function SalaryScreen() {
                   </Text>
                 </View>
                 {imageUri ? (
-                  <TapImage uri={imageUri} style={styles.checkInPhoto} showZoomHint label="Ảnh chấm công" />
+                  <TapImage uri={preferredPhotoUri} style={styles.checkInPhoto} showZoomHint label="Ảnh chấm công" />
                 ) : null}
               </View>
             );

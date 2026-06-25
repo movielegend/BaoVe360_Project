@@ -1,4 +1,5 @@
 node_modules
 uploads
+models/face-api
 .env
 .DS_Store

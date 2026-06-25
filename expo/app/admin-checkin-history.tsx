@@ -29,7 +29,7 @@ import {
 import { API } from "@/constants/api";
 import { useNotification } from "@/providers/NotificationProvider";
 import TapImage from "@/components/TapImage";
-import { formatVietnamTime, getValidImageUri } from "@/utils/helpers";
+import { formatVietnamTime, getPreferredCheckInImageUri, getPreferredCheckInPhotoUri } from "@/utils/helpers";
 
 interface CheckInRecord {
   id: number;
@@ -41,6 +41,8 @@ interface CheckInRecord {
   longitude: number;
   distanceMeters: number;
   photoUri: string | null;
+  originalPhotoUri: string | null;
+  displayPhotoUri: string | null;
   faceVerified: boolean;
   isInsideGeofence: boolean;
   fullName: string;
@@ -254,7 +256,8 @@ export default function AdminCheckinHistoryScreen() {
                 {records.map((record) => {
                   const CheckIcon = record.checkType === "checkin" ? CheckCircle : XCircle;
                   const checkColor = record.checkType === "checkin" ? Colors.secondary : Colors.danger;
-                  const imageUri = getValidImageUri(record.photoUri);
+                  const preferredPhotoUri = getPreferredCheckInPhotoUri(record);
+                  const imageUri = getPreferredCheckInImageUri(record);
                   return (
                     <View key={`record-${record.id}-${record.checkTime}`} style={styles.card}>
                       <View style={styles.cardHeader}>
@@ -300,7 +303,7 @@ export default function AdminCheckinHistoryScreen() {
                             <Text style={styles.photoLabel}>Ảnh chụp lúc chấm công</Text>
                           </View>
                           <TapImage
-                            uri={record.photoUri}
+                            uri={preferredPhotoUri}
                             style={styles.photo}
                             showZoomHint
                             label="Ảnh chấm công"

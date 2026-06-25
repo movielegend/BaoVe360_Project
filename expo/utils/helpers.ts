@@ -128,4 +128,19 @@ export const getValidImageUri = (photoUri: string | null | undefined): string | 
   }
 };
 
+type CheckInPhotoRecord = {
+  displayPhotoUri?: string | null;
+  originalPhotoUri?: string | null;
+  photoUri?: string | null;
+};
+
+export const getPreferredCheckInPhotoUri = (record: CheckInPhotoRecord | null | undefined): string | null => {
+  if (!record) return null;
+  return record.displayPhotoUri || record.originalPhotoUri || record.photoUri || null;
+};
+
+export const getPreferredCheckInImageUri = (record: CheckInPhotoRecord | null | undefined): string | null => {
+  return getValidImageUri(getPreferredCheckInPhotoUri(record));
+};
+
 export { imageUriToVector, cosineSimilarity, verifyFaceMatch, FACE_HOLD_MS, FACE_CAPTURE_TICK_MS, FACE_MATCH_THRESHOLD } from "./faceEmbedding";

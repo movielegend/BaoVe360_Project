@@ -7,9 +7,9 @@ export const FACE_HOLD_MS = 5000;
 export const FACE_CAPTURE_TICK_MS = 50;
 
 /** Ngưỡng histogram fallback (client) */
-export const FACE_MATCH_THRESHOLD = 0.96;
-/** Ngưỡng FaceNet-style descriptor (server face-api) */
-export const FACE_API_MATCH_THRESHOLD = 0.6;
+export const FACE_MATCH_THRESHOLD = 0.985;
+/** Khoảng cách Euclidean tối đa cho descriptor face-api phía server. */
+export const FACE_API_MATCH_THRESHOLD = 0.45;
 
 const VECTOR_BINS = 128;
 const FACE_IMAGE_SIZE = 160;

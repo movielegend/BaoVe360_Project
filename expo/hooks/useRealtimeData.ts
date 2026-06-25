@@ -35,7 +35,9 @@ interface CheckInData {
   checkTime: string;
   lat: number;
   lng: number;
-  photoUri?: string;
+  photoUri?: string | null;
+  originalPhotoUri?: string | null;
+  displayPhotoUri?: string | null;
   userName?: string;
   targetName?: string;
   distanceMeters?: number;

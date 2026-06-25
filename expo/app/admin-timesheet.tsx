@@ -16,7 +16,7 @@ import { ChevronLeft, Calendar, CheckCircle, XCircle, MapPin, User } from "lucid
 import { API } from "@/constants/api";
 import { useAuth } from "@/providers/AuthProvider";
 import TapImage from "@/components/TapImage";
-import { formatVietnamTime, getValidImageUri, getVietnamDateKey } from "@/utils/helpers";
+import { formatVietnamTime, getPreferredCheckInImageUri, getPreferredCheckInPhotoUri, getVietnamDateKey } from "@/utils/helpers";
 import { formatDateKeyDisplay } from "@/utils/dateTime";
 
 interface CheckInFromAPI {
@@ -27,6 +27,8 @@ interface CheckInFromAPI {
   longitude: number;
   checkTime: string;
   photoUri: string | null;
+  originalPhotoUri?: string | null;
+  displayPhotoUri?: string | null;
 }
 
 interface DayData {
@@ -209,7 +211,8 @@ export default function AdminTimesheetScreen() {
               </View>
             ) : (
               checkIns.map((ci) => {
-                const imageUri = getValidImageUri(ci.photoUri);
+                const imageUri = getPreferredCheckInImageUri(ci);
+                const preferredPhotoUri = getPreferredCheckInPhotoUri(ci);
                 return (
                   <View key={`checkin-${ci.id}`} style={styles.detailCard}>
                     <View style={styles.detailHeader}>
@@ -225,7 +228,7 @@ export default function AdminTimesheetScreen() {
                       </Text>
                     </View>
                     {imageUri ? (
-                      <TapImage uri={ci.photoUri} style={styles.checkInPhoto} showZoomHint label="Ảnh chấm công" />
+                      <TapImage uri={preferredPhotoUri} style={styles.checkInPhoto} showZoomHint label="Ảnh chấm công" />
                     ) : null}
                   </View>
                 );

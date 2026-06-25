@@ -20,7 +20,14 @@ const {
   serializeEmbedding,
   verifyFaceEmbedding,
 } = require('./utils/faceEmbedding');
-const { computeEmbeddingFromPhoto } = require('./utils/faceRecognition');
+const {
+  analyzeFacePhoto,
+  computeEmbeddingFromPhoto,
+  bufferFromPhotoInput,
+} = require('./utils/faceRecognition');
+const { analyzeAntiSpoof } = require('./utils/geminiAntiSpoof');
+const { buildVerificationResult } = require('./utils/attendanceVerification');
+const { addWatermark } = require('./utils/watermark');
 function normalizeEmail(email) {
   return normalizeEmailUtil(email);
 }
@@ -89,6 +96,65 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 const uploadDir = path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+
+function toUploadRelativePath(filePath) {
+  if (!filePath) return null;
+  const basename = path.basename(String(filePath));
+  return basename ? `/uploads/${basename}` : null;
+}
+
+function resolveUploadAbsolutePath(filePath) {
+  if (!filePath) return null;
+  const trimmed = String(filePath).trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith('/uploads/')) {
+    const basename = path.basename(trimmed);
+    return basename ? path.join(uploadDir, basename) : null;
+  }
+
+  if (path.isAbsolute(trimmed)) {
+    return trimmed;
+  }
+
+  return null;
+}
+
+function safeDeleteUploadFile(filePath) {
+  const absPath = resolveUploadAbsolutePath(filePath);
+  if (!absPath) return;
+  try {
+    if (fs.existsSync(absPath)) fs.unlinkSync(absPath);
+  } catch {}
+}
+
+function saveBase64UploadPhoto(photoUri, userId, prefix = 'checkin') {
+  if (!photoUri || !String(photoUri).startsWith('data:image')) {
+    return {
+      relativePath: photoUri || null,
+      absolutePath: resolveUploadAbsolutePath(photoUri),
+    };
+  }
+
+  const matches = String(photoUri).match(/^data:image\/([A-Za-z0-9.+-]+);base64,(.+)$/);
+  if (!matches) {
+    return {
+      relativePath: photoUri,
+      absolutePath: resolveUploadAbsolutePath(photoUri),
+    };
+  }
+
+  const rawExt = matches[1].toLowerCase();
+  const ext = rawExt === 'jpeg' ? 'jpg' : rawExt.replace(/[^a-z0-9]+/g, '') || 'jpg';
+  const filename = `${prefix}_${Date.now()}_${userId}.${ext}`;
+  const absolutePath = path.join(uploadDir, filename);
+  fs.writeFileSync(absolutePath, Buffer.from(matches[2], 'base64'));
+
+  return {
+    relativePath: `/uploads/${filename}`,
+    absolutePath,
+  };
+}
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, uploadDir),
@@ -285,10 +351,48 @@ async function ensureEmployeeShiftAssignmentsTable() {
   `);
 }
 
+async function ensureCheckInsWatermarkColumns() {
+  const p = await getPool();
+  await p.request().query(`
+    IF OBJECT_ID('dbo.CheckIns', 'U') IS NOT NULL
+    BEGIN
+      IF COL_LENGTH('dbo.CheckIns', 'originalPhotoUri') IS NULL
+        ALTER TABLE CheckIns ADD originalPhotoUri NVARCHAR(500) NULL;
+
+      IF COL_LENGTH('dbo.CheckIns', 'displayPhotoUri') IS NULL
+        ALTER TABLE CheckIns ADD displayPhotoUri NVARCHAR(500) NULL;
+
+      IF COL_LENGTH('dbo.CheckIns', 'watermarkCreated') IS NULL
+        ALTER TABLE CheckIns ADD watermarkCreated BIT NOT NULL DEFAULT 0;
+
+      IF COL_LENGTH('dbo.CheckIns', 'faceDistance') IS NULL
+        ALTER TABLE CheckIns ADD faceDistance DECIMAL(10, 6) NULL;
+
+      IF COL_LENGTH('dbo.CheckIns', 'faceSimilarity') IS NULL
+        ALTER TABLE CheckIns ADD faceSimilarity DECIMAL(10, 6) NULL;
+
+      IF COL_LENGTH('dbo.CheckIns', 'geminiResult') IS NULL
+        ALTER TABLE CheckIns ADD geminiResult NVARCHAR(MAX) NULL;
+
+      IF COL_LENGTH('dbo.CheckIns', 'livenessResult') IS NULL
+        ALTER TABLE CheckIns ADD livenessResult NVARCHAR(MAX) NULL;
+
+      IF COL_LENGTH('dbo.CheckIns', 'verificationScore') IS NULL
+        ALTER TABLE CheckIns ADD verificationScore DECIMAL(5, 2) NULL;
+
+      UPDATE CheckIns
+      SET originalPhotoUri = COALESCE(originalPhotoUri, photoUri),
+          watermarkCreated = COALESCE(watermarkCreated, 0)
+      WHERE originalPhotoUri IS NULL OR watermarkCreated IS NULL;
+    END
+  `);
+}
+
 ensureTargetAssignmentsTable().catch((e) => console.error("ensureTargetAssignmentsTable:", e));
 ensureSystemConfigTable().catch((e) => console.error("ensureSystemConfigTable:", e));
 ensureShiftTemplatesTable().catch((e) => console.error("ensureShiftTemplatesTable:", e));
 ensureEmployeeShiftAssignmentsTable().catch((e) => console.error("ensureEmployeeShiftAssignmentsTable:", e));
+ensureCheckInsWatermarkColumns().catch((e) => console.error("ensureCheckInsWatermarkColumns:", e));
 
 function authMiddleware(req, res, next) {
   let token = null;
@@ -598,6 +702,390 @@ function saveBase64FacePhoto(photoUri, userId, prefix = 'face') {
   return `/uploads/${filename}`;
 }
 
+async function resolveTargetInfo(poolRef, targetId) {
+  if (typeof targetId === 'string') {
+    const result = await poolRef.request()
+      .input('code', sql.NVarChar, targetId)
+      .query('SELECT id, name, latitude, longitude, radiusMeters FROM Targets WHERE targetCode = @code');
+    return result.recordset[0] || null;
+  }
+
+  if (typeof targetId === 'number') {
+    const result = await poolRef.request()
+      .input('id', sql.Int, targetId)
+      .query('SELECT id, name, latitude, longitude, radiusMeters FROM Targets WHERE id = @id');
+    return result.recordset[0] || null;
+  }
+
+  return null;
+}
+
+async function createCheckInWatermarkRecord({
+  pool: poolRef,
+  userId,
+  targetId,
+  shiftId,
+  checkType,
+  checkTime,
+  lat,
+  lng,
+  distanceMeters,
+  originalPhotoUri,
+  faceVerified,
+  isInside,
+  isOfflineSync,
+  targetName,
+  faceDistance,
+  faceSimilarity,
+  geminiResult,
+  livenessResult,
+  verificationScore,
+}) {
+  const insertResult = await poolRef.request()
+    .input('userId', sql.Int, userId)
+    .input('targetId', sql.Int, targetId)
+    .input('shiftId', sql.Int, shiftId || null)
+    .input('checkType', sql.NVarChar, checkType)
+    .input('checkTime', sql.DateTime2, checkTime)
+    .input('lat', sql.Decimal(10, 7), lat)
+    .input('lng', sql.Decimal(10, 7), lng)
+    .input('distance', sql.Int, Math.round(distanceMeters || 0))
+    .input('photo', sql.NVarChar, originalPhotoUri)
+    .input('originalPhotoUri', sql.NVarChar, originalPhotoUri)
+    .input('faceVerified', sql.Bit, faceVerified ? 1 : 0)
+    .input('isInside', sql.Bit, isInside ? 1 : 0)
+    .input('isOfflineSync', sql.Bit, isOfflineSync ? 1 : 0)
+    .input('faceDistance', sql.Decimal(10, 6), faceDistance)
+    .input('faceSimilarity', sql.Decimal(10, 6), faceSimilarity)
+    .input('geminiResult', sql.NVarChar(sql.MAX), JSON.stringify(geminiResult))
+    .input('livenessResult', sql.NVarChar(sql.MAX), JSON.stringify(livenessResult))
+    .input('verificationScore', sql.Decimal(5, 2), verificationScore)
+    .query(`
+      INSERT INTO CheckIns (
+        userId,
+        targetId,
+        shiftId,
+        checkType,
+        checkTime,
+        latitude,
+        longitude,
+        distanceMeters,
+        photoUri,
+        originalPhotoUri,
+        displayPhotoUri,
+        watermarkCreated,
+        faceVerified,
+        faceDistance,
+        faceSimilarity,
+        geminiResult,
+        livenessResult,
+        verificationScore,
+        isInsideGeofence,
+        isOfflineSync,
+        syncedAt
+      )
+      VALUES (
+        @userId,
+        @targetId,
+        @shiftId,
+        @checkType,
+        @checkTime,
+        @lat,
+        @lng,
+        @distance,
+        @photo,
+        @originalPhotoUri,
+        NULL,
+        0,
+        @faceVerified,
+        @faceDistance,
+        @faceSimilarity,
+        @geminiResult,
+        @livenessResult,
+        @verificationScore,
+        @isInside,
+        @isOfflineSync,
+        SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00')
+      );
+      SELECT CAST(SCOPE_IDENTITY() AS INT) AS id;
+    `);
+
+  const checkInId = insertResult.recordset[0]?.id;
+  if (!checkInId || !originalPhotoUri) {
+    return { checkInId, displayPhotoUri: null, watermarkCreated: 0 };
+  }
+
+  const originalAbsolutePath = resolveUploadAbsolutePath(originalPhotoUri);
+  if (!originalAbsolutePath) {
+    return { checkInId, displayPhotoUri: null, watermarkCreated: 0 };
+  }
+
+  const watermarkedPath = await addWatermark(originalAbsolutePath, {
+    checkInId,
+    timestamp: checkTime,
+    gps: { lat, lng },
+    targetName,
+    faceVerified,
+    gpsVerified: isInside,
+  });
+
+  if (!watermarkedPath) {
+    return { checkInId, displayPhotoUri: null, watermarkCreated: 0 };
+  }
+
+  const displayPhotoUri = toUploadRelativePath(watermarkedPath);
+  await poolRef.request()
+    .input('id', sql.Int, checkInId)
+    .input('displayPhotoUri', sql.NVarChar, displayPhotoUri)
+    .query(`
+      UPDATE CheckIns
+      SET displayPhotoUri = @displayPhotoUri,
+          watermarkCreated = 1
+      WHERE id = @id
+    `);
+
+  return { checkInId, displayPhotoUri, watermarkCreated: 1 };
+}
+
+function writeAttendanceVerificationLog({
+  userId,
+  checkType,
+  targetId,
+  gpsDistance,
+  neutralAnalysis,
+  faceMatch,
+  geminiResult,
+  verificationScore,
+  accepted,
+  failure,
+}) {
+  console.info('[ATTENDANCE_VERIFICATION]', JSON.stringify({
+    userId,
+    checkType,
+    targetId,
+    accepted,
+    failure: failure || null,
+    gpsDistance: Number.isFinite(gpsDistance) ? Number(gpsDistance.toFixed(2)) : null,
+    faceCount: neutralAnalysis?.faceCount ?? null,
+    faceConfidence: neutralAnalysis?.faceConfidence ?? null,
+    embeddingDistance: faceMatch?.distance ?? null,
+    similarityScore: faceMatch?.similarity ?? null,
+    geminiResult: geminiResult || null,
+    verificationScore: verificationScore ?? 0,
+  }));
+}
+
+const FACE_QUALITY_MESSAGES = {
+  NO_FACE: 'Không phát hiện khuôn mặt. Đảm bảo khuôn mặt nằm trong khung hình.',
+  MULTIPLE_FACES: 'Phát hiện nhiều hơn một khuôn mặt. Chỉ để một người trong khung hình.',
+  LOW_FACE_CONFIDENCE: 'Không nhận diện được khuôn mặt rõ. Vui lòng chụp lại.',
+  FACE_TOO_SMALL: 'Khuôn mặt quá nhỏ. Đưa khuôn mặt lại gần camera hơn.',
+  IMAGE_TOO_DARK: 'Ảnh quá tối. Vui lòng chụp ở nơi có đủ ánh sáng.',
+  IMAGE_OVEREXPOSED: 'Ảnh quá sáng. Tránh ánh đèn hoặc nắng chiếu thẳng vào mặt.',
+  IMAGE_TOO_BLURRY: 'Ảnh bị mờ. Giữ tay cố định và chụp lại.',
+  FACE_YAW_TOO_HIGH: 'Vui lòng nhìn thẳng vào camera, không quay đầu sang ngang.',
+  FACE_ROLL_TOO_HIGH: 'Vui lòng giữ đầu thẳng đứng, không nghiêng đầu.',
+  FACE_POSSIBLY_OCCLUDED: 'Khuôn mặt bị che khuất. Bỏ kính, khẩu trang hoặc vật cản nếu có.',
+  INVALID_IMAGE: 'Ảnh không hợp lệ. Vui lòng thử lại.',
+};
+
+function getFaceQualityMessage(code) {
+  return FACE_QUALITY_MESSAGES[code] || `Ảnh không đạt chất lượng (${code}). Vui lòng chụp lại.`;
+}
+
+async function verifyAttendancePayload({ pool: poolRef, userId, body }) {
+  const {
+    targetId,
+    checkType,
+    lat,
+    lng,
+    photoUri,
+  } = body;
+  const normalizedType = String(checkType || '').toLowerCase();
+  if (!['checkin', 'checkout'].includes(normalizedType)) {
+    return { ok: false, status: 400, error: 'Loại chấm công không hợp lệ.', code: 'INVALID_CHECK_TYPE' };
+  }
+
+  const latitude = Number(lat);
+  const longitude = Number(lng);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    return { ok: false, status: 400, error: 'Tọa độ GPS không hợp lệ.', code: 'INVALID_GPS' };
+  }
+
+  const targetInfo = await resolveTargetInfo(poolRef, targetId);
+  if (!targetInfo) {
+    return { ok: false, status: 400, error: 'Không tìm thấy mục tiêu.', code: 'TARGET_NOT_FOUND' };
+  }
+  if (targetInfo.latitude == null || targetInfo.longitude == null) {
+    return { ok: false, status: 409, error: 'Mục tiêu chưa cấu hình GPS.', code: 'TARGET_GPS_NOT_CONFIGURED' };
+  }
+
+  const gpsDistance = calculateDistance(
+    latitude,
+    longitude,
+    Number(targetInfo.latitude),
+    Number(targetInfo.longitude)
+  );
+  const allowedRadius = Number(targetInfo.radiusMeters || 50);
+  if (!Number.isFinite(gpsDistance) || gpsDistance > allowedRadius) {
+    writeAttendanceVerificationLog({
+      userId,
+      checkType: normalizedType,
+      targetId: targetInfo.id,
+      gpsDistance,
+      accepted: false,
+      failure: 'GPS_OUTSIDE_GEOFENCE',
+    });
+    return {
+      ok: false,
+      status: 403,
+      error: `Bạn đang ngoài phạm vi chấm công (${Math.round(gpsDistance)}m / ${allowedRadius}m).`,
+      code: 'GPS_OUTSIDE_GEOFENCE',
+      gpsDistance,
+    };
+  }
+
+  if (!photoUri) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Thiếu ảnh chấm công.',
+      code: 'PHOTO_REQUIRED',
+    };
+  }
+
+  const faceRow = await poolRef.request()
+    .input('userId', sql.Int, userId)
+    .query('SELECT TOP 1 id, faceEmbedding FROM FaceData WHERE userId = @userId ORDER BY updatedAt DESC');
+  if (!faceRow.recordset[0]?.faceEmbedding) {
+    writeAttendanceVerificationLog({
+      userId,
+      checkType: normalizedType,
+      targetId: targetInfo.id,
+      gpsDistance,
+      accepted: false,
+      failure: 'FACE_ENROLLMENT_REQUIRED',
+    });
+    return {
+      ok: false,
+      status: 409,
+      error: 'Chưa có dữ liệu khuôn mặt hợp lệ. Vui lòng đăng ký lại khuôn mặt.',
+      code: 'FACE_ENROLLMENT_REQUIRED',
+    };
+  }
+
+  const neutralAnalysis = await analyzeFacePhoto(photoUri, uploadDir);
+  if (!neutralAnalysis?.ok) {
+    writeAttendanceVerificationLog({
+      userId,
+      checkType: normalizedType,
+      targetId: targetInfo.id,
+      gpsDistance,
+      neutralAnalysis,
+      accepted: false,
+      failure: neutralAnalysis?.reason || 'FACE_ANALYSIS_FAILED',
+    });
+    return {
+      ok: false,
+      status: 422,
+      error: getFaceQualityMessage(neutralAnalysis?.reason),
+      code: neutralAnalysis?.reason || 'FACE_ANALYSIS_FAILED',
+      faceQuality: neutralAnalysis?.quality || null,
+      faceCount: neutralAnalysis?.faceCount ?? 0,
+    };
+  }
+
+  const faceMatch = verifyFaceEmbedding(
+    faceRow.recordset[0].faceEmbedding,
+    neutralAnalysis.embedding,
+    neutralAnalysis.model,
+    { faceConfidence: neutralAnalysis.faceConfidence ?? 1.0 }
+  );
+  if (!faceMatch.ok) {
+    writeAttendanceVerificationLog({
+      userId,
+      checkType: normalizedType,
+      targetId: targetInfo.id,
+      gpsDistance,
+      neutralAnalysis,
+      faceMatch,
+      accepted: false,
+      failure: faceMatch.reason,
+    });
+    if (faceMatch.retake) {
+      // Gray zone or low-confidence quality — ask client to retake, not a hard reject.
+      return {
+        ok: false,
+        status: 422,
+        error: 'Khuôn mặt chưa đủ rõ nét. Vui lòng chụp lại ở nơi đủ sáng, nhìn thẳng vào camera.',
+        code: 'LOW_CONFIDENCE_MATCH',
+        retake: true,
+        faceDistance: faceMatch.distance,
+        faceZone: faceMatch.zone,
+      };
+    }
+    return {
+      ok: false,
+      status: 403,
+      error: faceMatch.reason === 'legacy_embedding_requires_enrollment'
+        ? 'Dữ liệu khuôn mặt cũ không còn đạt chuẩn. Vui lòng đăng ký lại khuôn mặt.'
+        : 'Khuôn mặt không khớp với nhân viên.',
+      code: faceMatch.reason,
+      faceDistance: faceMatch.distance,
+      faceSimilarity: faceMatch.similarity,
+    };
+  }
+
+  const neutralBuffer = bufferFromPhotoInput(photoUri, uploadDir);
+  const geminiResult = neutralBuffer?.length
+    ? await analyzeAntiSpoof(neutralBuffer)
+    : { isRealPerson: false, type: 'UNKNOWN', confidence: 0, reason: 'INVALID_IMAGE' };
+  const verification = buildVerificationResult({
+    gpsVerified: true,
+    neutralAnalysis,
+    storedEmbedding: faceRow.recordset[0].faceEmbedding,
+    geminiResult,
+  });
+
+  writeAttendanceVerificationLog({
+    userId,
+    checkType: normalizedType,
+    targetId: targetInfo.id,
+    gpsDistance,
+    neutralAnalysis,
+    faceMatch: verification.faceMatch,
+    geminiResult,
+    verificationScore: verification.verificationScore,
+    accepted: verification.ok,
+    failure: verification.failures[0],
+  });
+
+  if (!verification.ok) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Xác thực không đạt. Vui lòng chụp lại bằng khuôn mặt thật, nhìn thẳng vào camera.',
+      code: verification.failures[0],
+      verification: {
+        faceDistance: verification.faceMatch.distance,
+        faceSimilarity: verification.faceMatch.similarity,
+        geminiResult,
+        verificationScore: verification.verificationScore,
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    targetInfo,
+    checkType: normalizedType,
+    latitude,
+    longitude,
+    gpsDistance,
+    verification,
+  };
+}
+
 app.get('/api/face-data/me', authMiddleware, async (req, res) => {
   try {
     const pool = await getPool();
@@ -723,151 +1211,68 @@ app.post('/api/face-data/sync-embedding', authMiddleware, async (req, res) => {
 // ===================== CHECK IN =====================
 app.post('/api/checkin', authMiddleware, async (req, res) => {
   try {
-    const { targetId, shiftId, checkType, checkTime, timestamp, lat, lng, distanceMeters, photoUri, faceEmbedding } = req.body;
     const pool = await getPool();
-    let resolvedTargetId = targetId;
-    let savedPhotoPath = photoUri;
-    let finalCheckTime = null;
-    try {
-      const source = checkTime || timestamp;
-      if (source) {
-        const d = new Date(source);
-        if (!Number.isNaN(d.getTime())) finalCheckTime = d;
-      }
-    } catch {}
-    if (!finalCheckTime) finalCheckTime = new Date();
-    
-    // Đã tắt kiểm tra ca làm việc - cho phép chấm công bất cứ lúc nào
-    // const currentTime = finalCheckTime.toTimeString().slice(0, 8);
-    // const currentDate = finalCheckTime.toISOString().slice(0, 10);
-    // const month = String(finalCheckTime.getMonth() + 1).padStart(2, '0');
-    // const year = finalCheckTime.getFullYear();
-    // const monthYear = `${month}/${year}`;
-    // 
-    // // Lấy phân ca hàng tháng từ EmployeeShiftAssignments kết hợp với ShiftTemplates
-    // const existingShift = await pool.request()
-    //   .input('userId', sql.Int, req.user.id)
-    //   .input('monthYear', sql.NVarChar, monthYear)
-    //   .input('currentTime', sql.NVarChar, currentTime)
-    //   .query(`SELECT esa.*, st.name as shiftName, st.startTime, st.endTime, st.isNightShift
-    //            FROM EmployeeShiftAssignments esa
-    //            JOIN ShiftTemplates st ON esa.shiftTemplateId = st.id
-    //            WHERE esa.userId = @userId 
-    //            AND esa.monthYear = @monthYear
-    //            AND CAST(st.startTime AS NVARCHAR) <= @currentTime 
-    //            AND CAST(st.endTime AS NVARCHAR) >= @currentTime`);
-    // 
-    // // Nếu không có trong phân ca hàng tháng, thử kiểm tra ca làm hàng ngày (để tương thích ngược)
-    // let shiftRecord = null;
-    // if (existingShift.recordset.length > 0) {
-    //   shiftRecord = existingShift.recordset[0];
-    // } else {
-    //   const dailyShift = await pool.request()
-    //     .input('userId', sql.Int, req.user.id)
-    //     .input('currentDate', sql.Date, currentDate)
-    //     .input('currentTime', sql.NVarChar, currentTime)
-    //     .query(`SELECT * FROM Shifts 
-    //              WHERE userId = @userId 
-    //              AND shiftDate = @currentDate 
-    //              AND CAST(startTime AS NVARCHAR) <= @currentTime 
-    //              AND CAST(endTime AS NVARCHAR) >= @currentTime`);
-    //   if (dailyShift.recordset.length > 0) {
-    //     shiftRecord = dailyShift.recordset[0];
-    //   }
-    // }
-    // 
-    // if (!shiftRecord) {
-    //   return res.status(400).json({ error: 'Bạn không có ca làm việc nào trong khoảng thời gian này!' });
-    // }
-    
-    // Handle base64 image and save to uploads folder
-    if (photoUri && photoUri.startsWith('data:image')) {
-      const matches = photoUri.match(/^data:image\/([A-Za-z-+/]+);base64,(.+)$/);
-      if (matches) {
-        const ext = matches[1] === 'jpeg' ? 'jpg' : matches[1];
-        const filename = `checkin_${Date.now()}_${req.user.id}.${ext}`;
-        const filepath = path.join(uploadDir, filename);
-        fs.writeFileSync(filepath, Buffer.from(matches[2], 'base64'));
-        savedPhotoPath = `/uploads/${filename}`;
-      }
-    }
-    
-    // Lấy thông tin target (bao gồm tọa độ và bán kính)
-    let targetInfo = null;
-    if (typeof targetId === 'string') {
-      const t = await pool.request().input('code', sql.NVarChar, targetId).query('SELECT id, latitude, longitude, radiusMeters FROM Targets WHERE targetCode = @code');
-      targetInfo = t.recordset[0];
-      resolvedTargetId = targetInfo?.id;
-    } else if (typeof targetId === 'number') {
-      const t = await pool.request().input('id', sql.Int, targetId).query('SELECT id, latitude, longitude, radiusMeters FROM Targets WHERE id = @id');
-      targetInfo = t.recordset[0];
-      resolvedTargetId = targetInfo?.id;
-    }
-    
-    if (!resolvedTargetId || !targetInfo) return res.status(400).json({ error: 'Target not found' });
-
-    // 2. Xác thực khoảng cách GPS bằng công thức Haversine
-    let verifiedDistanceMeters = distanceMeters;
-    if (lat != null && lng != null && targetInfo.latitude != null && targetInfo.longitude != null) {
-      verifiedDistanceMeters = calculateDistance(
-        parseFloat(lat),
-        parseFloat(lng),
-        parseFloat(targetInfo.latitude),
-        parseFloat(targetInfo.longitude)
-      );
-    }
-    const allowedRadius = targetInfo.radiusMeters || 50;
-    const isInside = verifiedDistanceMeters <= allowedRadius;
-
-    const faceRow = await pool.request()
-      .input('userId', sql.Int, req.user.id)
-      .query('SELECT TOP 1 id, faceEmbedding FROM FaceData WHERE userId = @userId ORDER BY updatedAt DESC');
-    if (!faceRow.recordset[0]) {
-      return res.status(400).json({ error: 'Chưa có dữ liệu khuôn mặt. Vui lòng đăng ký và chờ admin duyệt.' });
+    const finalCheckTime = new Date();
+    const verified = await verifyAttendancePayload({
+      pool,
+      userId: req.user.id,
+      body: req.body,
+    });
+    if (!verified.ok) {
+      return res.status(verified.status).json({
+        error: verified.error,
+        code: verified.code,
+        gpsDistance: verified.gpsDistance,
+        faceCount: verified.faceCount,
+        faceQuality: verified.faceQuality,
+        faceDistance: verified.faceDistance,
+        faceSimilarity: verified.faceSimilarity,
+        verification: verified.verification,
+      });
     }
 
-    const live = await computeEmbeddingFromPhoto(savedPhotoPath || photoUri, uploadDir);
-    if (!live?.embedding?.length) {
-      return res.status(400).json({ error: 'Không phát hiện khuôn mặt trong ảnh chấm công.' });
-    }
-    const verify = verifyFaceEmbedding(faceRow.recordset[0].faceEmbedding, live.embedding, live.model);
-    if (!verify.ok) {
-      const msg = verify.reason === 'missing_embedding'
-        ? 'Chưa có dữ liệu nhận diện. Vui lòng đăng ký lại khuôn mặt trong Hồ sơ.'
-        : `Khuôn mặt không khớp (${(verify.score * 100).toFixed(0)}%). Vui lòng chấm công lại.`;
-      return res.status(400).json({ error: msg, score: verify.score, threshold: verify.threshold });
+    const savedPhotoPath = saveBase64UploadPhoto(req.body.photoUri, req.user.id, 'checkin').relativePath;
+    if (!resolveUploadAbsolutePath(savedPhotoPath)) {
+      return res.status(400).json({ error: 'Không thể lưu ảnh chấm công.', code: 'PHOTO_SAVE_FAILED' });
     }
 
-    await pool.request()
-      .input('userId', sql.Int, req.user.id)
-      .input('targetId', sql.Int, resolvedTargetId)
-      .input('shiftId', sql.Int, shiftId || null)
-      .input('checkType', sql.NVarChar, checkType)
-      .input('checkTime', sql.DateTime2, finalCheckTime)
-      .input('lat', sql.Decimal(10,7), lat)
-      .input('lng', sql.Decimal(10,7), lng)
-      .input('distance', sql.Int, Math.round(verifiedDistanceMeters))
-      .input('photo', sql.NVarChar, savedPhotoPath)
-      .input('faceVerified', sql.Bit, 1)
-      .input('isInside', sql.Bit, isInside ? 1 : 0)
-      .query(`INSERT INTO CheckIns (userId, targetId, shiftId, checkType, checkTime, latitude, longitude, distanceMeters, photoUri, faceVerified, isInsideGeofence, isOfflineSync, syncedAt)
-              VALUES (@userId, @targetId, @shiftId, @checkType, @checkTime, @lat, @lng, @distance, @photo, @faceVerified, @isInside, 0, SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'));
-              SELECT SCOPE_IDENTITY() as id;`);
+    const { checkInId } = await createCheckInWatermarkRecord({
+      pool,
+      userId: req.user.id,
+      targetId: verified.targetInfo.id,
+      shiftId: req.body.shiftId,
+      checkType: verified.checkType,
+      checkTime: finalCheckTime,
+      lat: verified.latitude,
+      lng: verified.longitude,
+      distanceMeters: verified.gpsDistance,
+      originalPhotoUri: savedPhotoPath,
+      faceVerified: true,
+      isInside: true,
+      isOfflineSync: false,
+      targetName: verified.targetInfo.name || 'Chua xac dinh',
+      faceDistance: verified.verification.faceMatch.distance,
+      faceSimilarity: verified.verification.faceMatch.similarity,
+      geminiResult: verified.verification.geminiResult,
+      livenessResult: null,
+      verificationScore: verified.verification.verificationScore,
+    });
 
     // Get the full check-in data with user and target info
     const checkInResult = await pool.request()
+      .input('id', sql.Int, checkInId)
       .query(`SELECT TOP 1 c.*, t.name as targetName, u.fullName, u.userCode 
               FROM CheckIns c 
               JOIN Targets t ON c.targetId = t.id 
               JOIN Users u ON c.userId = u.id 
-              ORDER BY c.id DESC`);
+              WHERE c.id = @id`);
     
     const newCheckIn = checkInResult.recordset[0];
     if (newCheckIn) {
       broadcastEvent('checkin:new', newCheckIn);
     }
 
-    const typeNorm = String(checkType || '').toLowerCase();
+    const typeNorm = verified.checkType;
     if (typeNorm === 'checkout') {
       await pool.request()
         .input('userId', sql.Int, req.user.id)
@@ -878,17 +1283,25 @@ app.post('/api/checkin', authMiddleware, async (req, res) => {
           UPDATE LocationTracking SET isOnline = 0, recordedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id IN (SELECT id FROM latest)
         `);
       broadcastEvent('location:offline', { userId: req.user.id });
-    } else if (typeNorm === 'checkin' && lat != null && lng != null) {
+    } else if (typeNorm === 'checkin') {
       await pool.request()
         .input('userId', sql.Int, req.user.id)
-        .input('lat', sql.Decimal(10,7), lat)
-        .input('lng', sql.Decimal(10,7), lng)
+        .input('lat', sql.Decimal(10,7), verified.latitude)
+        .input('lng', sql.Decimal(10,7), verified.longitude)
         .input('accuracy', sql.Decimal(8,2), null)
         .query(`INSERT INTO LocationTracking (userId, latitude, longitude, accuracy, isOnline, recordedAt) VALUES (@userId, @lat, @lng, @accuracy, 1, SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'))`);
-      broadcastEvent('location:online', { userId: req.user.id, lat, lng });
+      broadcastEvent('location:online', {
+        userId: req.user.id,
+        lat: verified.latitude,
+        lng: verified.longitude,
+      });
     }
 
-    res.json({ message: 'Chấm công thành công' });
+    res.json({
+      message: 'Chấm công thành công',
+      checkInId,
+      verificationScore: verified.verification.verificationScore,
+    });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -1047,9 +1460,20 @@ app.delete('/api/admin/checkins/:id', authMiddleware, adminMiddleware, async (re
     }
     
     const pool = await getPool();
+    const existing = await pool.request()
+      .input('id', sql.Int, checkInId)
+      .query('SELECT TOP 1 photoUri, originalPhotoUri, displayPhotoUri FROM CheckIns WHERE id = @id');
+    if (!existing.recordset[0]) {
+      return res.status(404).json({ error: 'Check-in not found' });
+    }
+
     const result = await pool.request()
       .input('id', sql.Int, checkInId)
       .query('DELETE FROM CheckIns WHERE id = @id');
+
+    safeDeleteUploadFile(existing.recordset[0].displayPhotoUri);
+    safeDeleteUploadFile(existing.recordset[0].originalPhotoUri);
+    safeDeleteUploadFile(existing.recordset[0].photoUri);
     
     if (result.rowsAffected[0] === 0) {
       return res.status(404).json({ error: 'Check-in not found' });
@@ -1062,102 +1486,11 @@ app.delete('/api/admin/checkins/:id', authMiddleware, adminMiddleware, async (re
   }
 });
 
-app.post('/api/checkin/sync', authMiddleware, async (req, res) => {
-  try {
-    const { items } = req.body;
-    const pool = await getPool();
-    const faceRow = await pool.request()
-      .input('userId', sql.Int, req.user.id)
-      .query('SELECT TOP 1 id, faceEmbedding FROM FaceData WHERE userId = @userId ORDER BY updatedAt DESC');
-    if (!faceRow.recordset[0]) return res.status(400).json({ error: 'Chưa có dữ liệu khuôn mặt. Vui lòng đăng ký và chờ admin duyệt.' });
-    const storedEmbedding = faceRow.recordset[0].faceEmbedding;
-
-    for (const item of items) {
-      let resolvedTargetId = item.targetId;
-      let savedPhotoPath = item.photoUri;
-      let finalCheckTime = null;
-      try {
-        if (item.timestamp) {
-          const d = new Date(item.timestamp);
-          if (!Number.isNaN(d.getTime())) finalCheckTime = d;
-        }
-      } catch {}
-      if (!finalCheckTime) finalCheckTime = new Date();
-
-      if (item.photoUri && item.photoUri.startsWith('data:image')) {
-        const matches = item.photoUri.match(/^data:image\/([A-Za-z-+/]+);base64,(.+)$/);
-        if (matches) {
-          const ext = matches[1] === 'jpeg' ? 'jpg' : matches[1];
-          const filename = `checkin_${Date.now()}_${req.user.id}.${ext}`;
-          const filepath = path.join(uploadDir, filename);
-          fs.writeFileSync(filepath, Buffer.from(matches[2], 'base64'));
-          savedPhotoPath = `/uploads/${filename}`;
-        }
-      }
-
-      const live = await computeEmbeddingFromPhoto(savedPhotoPath || item.photoUri, uploadDir);
-      if (!live?.embedding?.length) continue;
-      const verify = verifyFaceEmbedding(storedEmbedding, live.embedding, live.model);
-      if (!verify.ok) continue;
-
-      if (typeof item.targetId === 'string') {
-        const t = await pool.request().input('code', sql.NVarChar, item.targetId).query('SELECT id FROM Targets WHERE targetCode = @code');
-        resolvedTargetId = t.recordset[0]?.id;
-      } else if (typeof item.targetId === 'number') {
-        resolvedTargetId = item.targetId;
-      }
-      if (!resolvedTargetId) continue;
-      await pool.request()
-        .input('userId', sql.Int, req.user.id)
-        .input('targetId', sql.Int, resolvedTargetId)
-        .input('shiftId', sql.Int, item.shiftId || null)
-        .input('checkType', sql.NVarChar, item.type)
-        .input('checkTime', sql.DateTime2, finalCheckTime)
-        .input('lat', sql.Decimal(10,7), item.lat)
-        .input('lng', sql.Decimal(10,7), item.lng)
-        .input('distance', sql.Int, item.distanceMeters || 0)
-        .input('photo', sql.NVarChar, savedPhotoPath)
-        .input('faceVerified', sql.Bit, 1)
-        .input('isInside', sql.Bit, (item.distanceMeters || 0) <= 50 ? 1 : 0)
-        .query(`INSERT INTO CheckIns (userId, targetId, shiftId, checkType, checkTime, latitude, longitude, distanceMeters, photoUri, faceVerified, isInsideGeofence, isOfflineSync, syncedAt)
-                VALUES (@userId, @targetId, @shiftId, @checkType, @checkTime, @lat, @lng, @distance, @photo, @faceVerified, @isInside, 1, SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'))`);
-    }
-
-    const lastRow = await pool.request()
-      .input('userId', sql.Int, req.user.id)
-      .query(`
-        SELECT TOP 1 checkType, latitude, longitude
-        FROM CheckIns
-        WHERE userId = @userId AND CAST(checkTime AS DATE) = CAST(SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') AS DATE)
-        ORDER BY checkTime DESC, id DESC
-      `);
-    const last = lastRow.recordset[0];
-    if (last) {
-      const t = String(last.checkType || '').toLowerCase();
-      if (t === 'checkout') {
-        await pool.request()
-          .input('userId', sql.Int, req.user.id)
-          .query(`
-            ;WITH latest AS (
-              SELECT TOP 1 id FROM LocationTracking WHERE userId = @userId ORDER BY recordedAt DESC, id DESC
-            )
-            UPDATE LocationTracking SET isOnline = 0, recordedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id IN (SELECT id FROM latest)
-          `);
-      } else if (t === 'checkin' && last.latitude != null && last.longitude != null) {
-        await pool.request()
-          .input('userId', sql.Int, req.user.id)
-          .input('lat', sql.Decimal(10,7), last.latitude)
-          .input('lng', sql.Decimal(10,7), last.longitude)
-          .input('accuracy', sql.Decimal(8,2), null)
-          .query(`INSERT INTO LocationTracking (userId, latitude, longitude, accuracy, isOnline) VALUES (@userId, @lat, @lng, @accuracy, 1)`);
-      }
-    }
-
-    res.json({ message: `Đồng bộ ${items.length} bản ghi thành công` });
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ error: e.message });
-  }
+app.post('/api/checkin/sync', authMiddleware, (req, res) => {
+  res.status(409).json({
+    error: 'Chấm công ngoại tuyến đã bị vô hiệu hóa vì không thể bảo đảm GPS và xác thực khuôn mặt theo thời gian thực.',
+    code: 'SECURE_ONLINE_ATTENDANCE_REQUIRED',
+  });
 });
 
 // ===================== SHIFTS =====================
@@ -2972,8 +3305,12 @@ app.delete('/api/users/:id', authMiddleware, adminMiddleware, async (req, res) =
       const filePaths = [];
       const faceFiles = await r.query('SELECT photoUri FROM FaceData WHERE userId = @id');
       for (const row of faceFiles.recordset) if (row.photoUri) filePaths.push(row.photoUri);
-      const checkinFiles = await r.query('SELECT photoUri FROM CheckIns WHERE userId = @id');
-      for (const row of checkinFiles.recordset) if (row.photoUri) filePaths.push(row.photoUri);
+      const checkinFiles = await r.query('SELECT photoUri, originalPhotoUri, displayPhotoUri FROM CheckIns WHERE userId = @id');
+      for (const row of checkinFiles.recordset) {
+        if (row.displayPhotoUri) filePaths.push(row.displayPhotoUri);
+        if (row.originalPhotoUri) filePaths.push(row.originalPhotoUri);
+        if (row.photoUri) filePaths.push(row.photoUri);
+      }
       const equipFiles = await r.query("IF OBJECT_ID('dbo.EquipmentReport','U') IS NOT NULL SELECT photoUri FROM EquipmentReport WHERE userId = @id ELSE SELECT CAST(NULL AS NVARCHAR(500)) AS photoUri WHERE 1=0");
       for (const row of equipFiles.recordset) if (row.photoUri) filePaths.push(row.photoUri);
 

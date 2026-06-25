@@ -68,8 +68,18 @@ export default function AdminPayrollScreen() {
         headers: { Authorization: `Bearer ${user.token}` },
       });
       const data = await res.json();
-      console.log("📡 [ADMIN PAYROLL FRONTEND] Payrolls response:", data);
-      setPayrolls(data || []);
+
+      console.log("========== PAYROLL DEBUG ==========");
+      console.log("DATA:", data);
+      console.log("TYPE:", typeof data);
+      console.log("IS ARRAY:", Array.isArray(data));
+
+      if (Array.isArray(data)) {
+        setPayrolls(data);
+      } else {
+        console.log("❌ API KHÔNG TRẢ VỀ MẢNG");
+        setPayrolls([]);
+      }
     } catch (err) {
       console.error("❌ [ADMIN PAYROLL FRONTEND] Error fetching payrolls:", err);
     } finally {

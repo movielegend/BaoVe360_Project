@@ -20,15 +20,30 @@ const FILES = [
 
 function download(url, dest) {
   return new Promise((resolve, reject) => {
-    const file = fs.createWriteStream(dest);
+    const temp = `${dest}.tmp`;
+    const file = fs.createWriteStream(temp);
     https.get(url, (res) => {
       if (res.statusCode === 301 || res.statusCode === 302) {
+        return file.close(() => {
+          fs.rmSync(temp, { force: true });
+          download(res.headers.location, dest).then(resolve).catch(reject);
+        });
+      }
+      if (res.statusCode !== 200) {
         file.close();
-        return download(res.headers.location, dest).then(resolve).catch(reject);
+        fs.rmSync(temp, { force: true });
+        return reject(new Error(`Download failed (${res.statusCode}): ${url}`));
       }
       res.pipe(file);
-      file.on('finish', () => file.close(resolve));
-    }).on('error', reject);
+      file.on('finish', () => file.close(() => {
+        fs.renameSync(temp, dest);
+        resolve();
+      }));
+    }).on('error', (error) => {
+      file.close();
+      fs.rmSync(temp, { force: true });
+      reject(error);
+    });
   });
 }
 

@@ -1,4 +1,5 @@
 import { AuthProvider, useAuth } from "@/providers/AuthProvider";
+import { GpsProvider } from "@/providers/GpsProvider";
 import { SharedDataProvider } from "@/providers/SharedDataProvider";
 import { NotificationProvider } from "@/providers/NotificationProvider";
 import { SocketProvider } from "@/providers/SocketProvider";
@@ -78,6 +79,7 @@ export default function RootLayout() {
     <QueryClientProvider client={queryClient}>
       <SharedDataProvider>
         <AuthProvider>
+          <GpsProvider>
           <SocketProvider>
             <NotificationProvider>
               <GestureHandlerRootView style={styles.gesture}>
@@ -86,6 +88,7 @@ export default function RootLayout() {
               </GestureHandlerRootView>
             </NotificationProvider>
           </SocketProvider>
+          </GpsProvider>
         </AuthProvider>
       </SharedDataProvider>
     </QueryClientProvider>
