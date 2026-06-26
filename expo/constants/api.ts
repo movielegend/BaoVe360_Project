@@ -17,7 +17,7 @@ const getBaseUrl = (): string => {
       return `http://${ip}:3001/api`;
     }
     // Fallback IP (thay bằng IP của bạn nếu cần)
-    return "http://192.168.111.103:3001/api";
+    return "http://192.168.31.112:3001/api";
   }
 };
 
@@ -36,6 +36,7 @@ export const API = {
     LOGIN: `${BASE_URL}/auth/login`,
     REGISTER: `${BASE_URL}/auth/register`,
     REGISTER_WITH_IMAGES: `${BASE_URL}/auth/register-with-images`,
+    VALIDATE_FACE_QUALITY: `${BASE_URL}/auth/validate-face-quality`,
     FORGOT_PASSWORD: `${BASE_URL}/auth/forgot-password`,
     CHANGE_PASSWORD: `${BASE_URL}/auth/change-password`,
     PROFILE: `${BASE_URL}/auth/profile`,
@@ -50,6 +51,8 @@ export const API = {
   FACE: {
     ME: `${BASE_URL}/face-data/me`,
     REGISTER: `${BASE_URL}/face-data/register`,
+    REGISTER_MULTI: `${BASE_URL}/face-data/register-multi`,
+    VALIDATE_PHOTO: `${BASE_URL}/face-data/validate-photo`,
     SYNC_EMBEDDING: `${BASE_URL}/face-data/sync-embedding`,
     COMPUTE: `${BASE_URL}/face-data/compute-embedding`,
     VERIFY: `${BASE_URL}/face-data/verify`,
@@ -115,6 +118,41 @@ export const API = {
     SHIFT: (id: number) => `${BASE_URL}/admin/shifts/${id}`,
     CHECKIN_HISTORY: `${BASE_URL}/admin/checkin-history`,
     CHECKIN_DELETE: (id: number) => `${BASE_URL}/admin/checkins/${id}`,
+  },
+  TASKS: {
+    MY_TASKS: (date?: string) => date ? `${BASE_URL}/tasks/my-tasks?date=${date}` : `${BASE_URL}/tasks/my-tasks`,
+    DETAIL: (id: number) => `${BASE_URL}/tasks/${id}`,
+    VIEW: (id: number) => `${BASE_URL}/tasks/${id}/view`,
+    START: (id: number) => `${BASE_URL}/tasks/${id}/start`,
+    PAUSE: (id: number) => `${BASE_URL}/tasks/${id}/pause`,
+    COMPLETE: (id: number) => `${BASE_URL}/tasks/${id}/complete`,
+    CANCEL: (id: number) => `${BASE_URL}/tasks/${id}/cancel`,
+    EXTEND_REQUEST: (id: number) => `${BASE_URL}/tasks/${id}/extend-request`,
+    CHECKOUT_PENDING: `${BASE_URL}/tasks/checkout-pending`,
+    CHECKOUT_SUBMIT: `${BASE_URL}/tasks/checkout-submit`,
+    ADMIN_LIST: `${BASE_URL}/admin/tasks`,
+    ADMIN_TASK: (id: number) => `${BASE_URL}/admin/tasks/${id}`,
+    ADMIN_STATS: `${BASE_URL}/admin/tasks/stats`,
+    ADMIN_ASSIGNMENTS: `${BASE_URL}/admin/task-assignments`,
+    ADMIN_ASSIGNMENT: (id: number) => `${BASE_URL}/admin/task-assignments/${id}`,
+    ADMIN_LEADER_KPI: (date?: string) => date ? `${BASE_URL}/admin/tasks/leader-kpi?date=${date}` : `${BASE_URL}/admin/tasks/leader-kpi`,
+    ADMIN_LEADER_OVERVIEW: (leaderId: number) => `${BASE_URL}/admin/tasks/leader-overview/${leaderId}`,
+    ADMIN_DEPARTMENTS: `${BASE_URL}/admin/departments`,
+    EMPLOYEES: `${BASE_URL}/users/employees`,
+  },
+  LEADER: {
+    TEAM: `${BASE_URL}/leader/team`,
+    MY_TASKS: `${BASE_URL}/leader/my-tasks`,
+    TEAM_TASKS: `${BASE_URL}/leader/team-tasks`,
+    TASKS: (date?: string) => date ? `${BASE_URL}/leader/tasks?date=${date}` : `${BASE_URL}/leader/tasks`,
+    ASSIGN: `${BASE_URL}/leader/task-assignments`,
+    TEAM_PROGRESS: `${BASE_URL}/leader/team-progress`,
+    EXTENSIONS_PENDING: `${BASE_URL}/leader/extensions/pending`,
+    REVIEW_EXTENSION: (id: number) => `${BASE_URL}/leader/extensions/${id}/review`,
+    ACCEPT: (id: number) => `${BASE_URL}/leader/tasks/${id}/accept`,
+    SUBTASKS: (id: number) => `${BASE_URL}/leader/tasks/${id}/subtasks`,
+    LEADERS: `${BASE_URL}/admin/users/leaders`,
+    SET_LEADER: (id: number) => `${BASE_URL}/admin/users/${id}/set-leader`,
   },
   SHIFT_ASSIGNMENTS: {
     LIST: (monthYear: string) => `${BASE_URL}/shift-assignments/${encodeURIComponent(monthYear)}`,

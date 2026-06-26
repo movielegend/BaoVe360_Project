@@ -1,3 +1,4 @@
+import MLWatermark from "@/components/MLWatermark";
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
 import { useSharedData } from "@/providers/SharedDataProvider";
@@ -140,6 +141,7 @@ export default function AdminNotificationsScreen() {
 
   return (
     <View style={styles.container}>
+      <MLWatermark />
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
           <ChevronLeft size={24} color={Colors.text} />

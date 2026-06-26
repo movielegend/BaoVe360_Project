@@ -1,3 +1,4 @@
+import MLWatermark from "@/components/MLWatermark";
 import Colors from "@/constants/colors";
 import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
 import React, { useState, useCallback } from "react";
@@ -103,7 +104,7 @@ export default function AdminTimesheetScreen() {
   const getDayStyle = (status: DayData["status"]) => {
     switch (status) {
       case "checked-in":
-        return { bg: "#10B98120", border: "#10B981", icon: CheckCircle, iconColor: "#10B981", label: "Đi làm" };
+        return { bg: "#2563EB20", border: "#2563EB", icon: CheckCircle, iconColor: "#2563EB", label: "Đi làm" };
       default:
         return { bg: "transparent", border: Colors.border, icon: XCircle, iconColor: Colors.textMuted, label: "" };
     }
@@ -127,6 +128,7 @@ export default function AdminTimesheetScreen() {
 
   return (
     <View style={styles.container}>
+      <MLWatermark />
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
           <ChevronLeft size={24} color={Colors.text} />
@@ -194,7 +196,7 @@ export default function AdminTimesheetScreen() {
 
             <View style={styles.legend}>
               <View style={styles.legendItem}>
-                <CheckCircle size={16} color="#10B981" />
+                <CheckCircle size={16} color="#2563EB" />
                 <Text style={styles.legendText}>Đi làm</Text>
               </View>
               <View style={styles.legendItem}>
@@ -315,7 +317,7 @@ const styles = StyleSheet.create({
   leaveTitle: { fontSize: 14, fontWeight: "700" as const, color: "#F59E0B", marginBottom: 4 },
   detailHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
   typeBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
-  checkInBadge: { backgroundColor: "rgba(16,185,129,0.15)" },
+  checkInBadge: { backgroundColor: "rgba(37,99,235,0.15)" },
   checkOutBadge: { backgroundColor: "rgba(239,68,68,0.15)" },
   typeText: { fontSize: 11, fontWeight: "700" as const, color: Colors.text },
   detailDate: { fontSize: 12, color: Colors.textMuted, fontWeight: "600" as const },

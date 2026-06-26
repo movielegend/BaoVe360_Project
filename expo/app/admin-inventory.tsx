@@ -1,3 +1,4 @@
+import MLWatermark from "@/components/MLWatermark";
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter } from "expo-router";
@@ -363,6 +364,7 @@ export default function AdminInventoryScreen() {
 
   return (
     <View style={styles.container}>
+      <MLWatermark />
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color={Colors.text} /></TouchableOpacity>
         <Text style={styles.headerTitle}>Quản lý kho & CCHT</Text>
@@ -564,7 +566,7 @@ const styles = StyleSheet.create({
   loading: { flex: 1, alignItems: "center", justifyContent: "center", paddingTop: 24, gap: 10 },
   loadingText: { color: Colors.textMuted, fontSize: 13, fontWeight: "600" as const },
   list: { padding: 16, paddingBottom: 24 },
-  card: { backgroundColor: Colors.surface, borderRadius: 16, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
+  card: { backgroundColor: Colors.surface, borderRadius: 18, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 5 },
   cardRow: { flexDirection: "row", gap: 12 },
   itemImage: { width: 70, height: 70, borderRadius: 12, backgroundColor: Colors.surfaceLight },
   itemIcon: { width: 70, height: 70, borderRadius: 12, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
@@ -573,8 +575,8 @@ const styles = StyleSheet.create({
   assignedRow: { flexDirection: "row", alignItems: "center", gap: 4 },
   assignedText: { fontSize: 12, color: Colors.textMuted },
   statusBadge: { flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, marginTop: 4 },
-  badgeAssigned: { backgroundColor: "rgba(42,157,143,0.15)" },
-  badgeAvailable: { backgroundColor: "rgba(0,200,151,0.15)" },
+  badgeAssigned: { backgroundColor: "rgba(37,99,235,0.15)" },
+  badgeAvailable: { backgroundColor: "rgba(37,99,235,0.15)" },
   badgeDamaged: { backgroundColor: "rgba(230,57,70,0.15)" },
   statusText: { fontSize: 11, fontWeight: "700" as const },
   actions: { flexDirection: "row", gap: 8, marginTop: 10 },
@@ -595,7 +597,7 @@ const styles = StyleSheet.create({
   previewImage: { width: "100%", height: 200, borderRadius: 12, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
   toggleRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
   toggleBtn: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
-  toggleBtnActive: { borderColor: Colors.secondary, backgroundColor: "rgba(0,200,151,0.1)" },
+  toggleBtnActive: { borderColor: Colors.secondary, backgroundColor: "rgba(37,99,235,0.1)" },
   toggleText: { fontSize: 13, color: Colors.textMuted, fontWeight: "600" as const },
   toggleTextActive: { color: Colors.secondary },
   saveBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.secondary, borderRadius: 10, paddingVertical: 14, marginTop: 8 },
@@ -604,7 +606,7 @@ const styles = StyleSheet.create({
   empList: { maxHeight: 360 },
   empRow: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 12, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border, marginBottom: 8 },
   empRowActive: { backgroundColor: Colors.secondary, borderColor: Colors.secondary },
-  empAvatar: { width: 34, height: 34, borderRadius: 12, backgroundColor: "rgba(0,200,151,0.12)", alignItems: "center", justifyContent: "center" },
+  empAvatar: { width: 34, height: 34, borderRadius: 12, backgroundColor: "rgba(37,99,235,0.12)", alignItems: "center", justifyContent: "center" },
   empName: { fontSize: 14, fontWeight: "800" as const, color: Colors.text },
   empCode: { marginTop: 2, fontSize: 12, color: Colors.textMuted, fontWeight: "600" as const },
 });

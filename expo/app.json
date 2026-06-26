@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "Bảo Vệ 360",
-    "slug": "baove360",
+    "name": "Movie Legend",
+    "slug": "movielegend",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "baove360",
+    "scheme": "movielegend",
     "userInterfaceStyle": "dark",
     "newArchEnabled": true,
     "splash": {
@@ -15,14 +15,14 @@
     },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.baove360.app"
+      "bundleIdentifier": "com.movielegend.app"
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#0A1628"
       },
-      "package": "com.baove360.app",
+      "package": "com.movielegend.app",
       "versionCode": 1,
       "softwareKeyboardLayoutMode": "adjustResize",
       "permissions": [
@@ -46,7 +46,7 @@
       [
         "expo-router",
         {
-          "origin": "https://baove360.com/"
+          "origin": "https://movielegend.com/"
         }
       ],
       "expo-font",
@@ -71,7 +71,7 @@
     },
     "extra": {
       "router": {
-        "origin": "https://baove360.com/"
+        "origin": "https://movielegend.com/"
       },
       "eas": {
         "projectId": "20583943-5f48-4bf7-95a1-99a04e03e0fe"

@@ -1,3 +1,4 @@
+import MLWatermark from "@/components/MLWatermark";
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter } from "expo-router";
@@ -226,6 +227,7 @@ export default function AdminUsersScreen() {
 
   return (
     <View style={styles.container}>
+      <MLWatermark />
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color={Colors.text} /></TouchableOpacity>
         <Text style={styles.headerTitle}>Quản lý nhân sự</Text>
@@ -486,7 +488,7 @@ const styles = StyleSheet.create({
   searchRow: { flexDirection: "row", alignItems: "center", backgroundColor: Colors.surface, borderRadius: 12, marginHorizontal: 16, paddingHorizontal: 12, marginBottom: 12, borderWidth: 1, borderColor: Colors.border },
   searchInput: { flex: 1, paddingVertical: 12, color: Colors.text, fontSize: 14 },
   list: { padding: 16, paddingBottom: 24, gap: 10 },
-  card: { backgroundColor: Colors.surface, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: Colors.border },
+  card: { backgroundColor: Colors.surface, borderRadius: 18, padding: 16, borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 5 },
   cardHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 12 },
   avatar: { width: 44, height: 44, borderRadius: 12, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
   avatarImg: { width: 44, height: 44, borderRadius: 12 },
@@ -495,7 +497,7 @@ const styles = StyleSheet.create({
   faceWarn: { fontSize: 12, color: Colors.danger, marginTop: 4, fontWeight: "700" as const },
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, maxWidth: 120 },
   badgeLead: { backgroundColor: "rgba(139,92,246,0.15)" },
-  badgeEmployee: { backgroundColor: "rgba(0,200,151,0.15)" },
+  badgeEmployee: { backgroundColor: "rgba(37,99,235,0.15)" },
   badgeText: { fontSize: 11, fontWeight: "700" as const, color: Colors.text },
   infoGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   infoItem: { width: "48%", backgroundColor: Colors.surfaceLight, padding: 10, borderRadius: 12, borderWidth: 1, borderColor: Colors.border },
@@ -515,12 +517,12 @@ const styles = StyleSheet.create({
   input: { backgroundColor: Colors.surfaceLight, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: Colors.text, fontSize: 14, borderWidth: 1, borderColor: Colors.border },
   toggleRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
   toggleBtn: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
-  toggleBtnActive: { borderColor: Colors.secondary, backgroundColor: "rgba(0,200,151,0.1)" },
+  toggleBtnActive: { borderColor: Colors.secondary, backgroundColor: "rgba(37,99,235,0.1)" },
   toggleText: { fontSize: 13, color: Colors.textMuted, fontWeight: "600" as const },
   toggleTextActive: { color: Colors.secondary },
   leaderList: { flexDirection: "row", gap: 8 },
   leaderBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
-  leaderBtnActive: { borderColor: Colors.secondary, backgroundColor: "rgba(0,200,151,0.1)" },
+  leaderBtnActive: { borderColor: Colors.secondary, backgroundColor: "rgba(37,99,235,0.1)" },
   leaderBtnText: { fontSize: 13, color: Colors.textMuted, fontWeight: "600" as const },
   leaderBtnTextActive: { color: Colors.secondary },
   saveBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.secondary, borderRadius: 10, paddingVertical: 14, marginTop: 12 },

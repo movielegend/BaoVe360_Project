@@ -1,3 +1,4 @@
+import MLWatermark from "@/components/MLWatermark";
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter, useFocusEffect } from "expo-router";
@@ -169,6 +170,7 @@ export default function AdminCheckinHistoryScreen() {
 
   return (
     <View style={styles.container}>
+      <MLWatermark />
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
           <ChevronLeft size={24} color={Colors.text} />

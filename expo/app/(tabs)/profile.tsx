@@ -10,7 +10,8 @@ import {
   TouchableOpacity,
   Alert,
 } from "react-native";
-import { Phone, Mail, CreditCard, Briefcase, Calendar, LogOut, ChevronRight, Shield, Lock, Bell } from "lucide-react-native";
+import { Phone, Mail, CreditCard, Briefcase, LogOut, ChevronRight, Shield, Lock, Bell, ScanFace } from "lucide-react-native";
+import MLWatermark from "@/components/MLWatermark";
 
 export default function ProfileScreen() {
   const { user, logout, isAdmin } = useAuth();
@@ -32,6 +33,7 @@ export default function ProfileScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
+      <MLWatermark />
       <View style={styles.header}>
         <View style={styles.avatar}>
           <Shield size={40} color={Colors.secondary} />
@@ -60,6 +62,14 @@ export default function ProfileScreen() {
 
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Tài khoản</Text>
+        <TouchableOpacity style={styles.menuItem} onPress={() => router.push("/register-face")}>
+          <ScanFace size={18} color={Colors.secondary} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.menuText}>Đăng ký khuôn mặt</Text>
+            <Text style={styles.menuSub}>Chụp 3 góc để tăng độ chính xác chấm công</Text>
+          </View>
+          <ChevronRight size={18} color={Colors.textMuted} />
+        </TouchableOpacity>
         <TouchableOpacity style={styles.menuItem} onPress={() => router.push("/change-password")}>
           <Lock size={18} color={Colors.secondary} />
           <Text style={styles.menuText}>Đổi mật khẩu</Text>
@@ -101,7 +111,7 @@ const styles = StyleSheet.create({
   avatar: { width: 88, height: 88, borderRadius: 44, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: Colors.secondary, marginBottom: 12 },
   name: { fontSize: 20, fontWeight: "800" as const, color: Colors.text },
   role: { fontSize: 14, color: Colors.textMuted, marginTop: 2 },
-  badge: { marginTop: 8, backgroundColor: "rgba(0,200,151,0.15)", paddingHorizontal: 12, paddingVertical: 4, borderRadius: 20 },
+  badge: { marginTop: 8, backgroundColor: "rgba(37,99,235,0.15)", paddingHorizontal: 12, paddingVertical: 4, borderRadius: 20 },
   badgeText: { fontSize: 12, color: Colors.secondary, fontWeight: "700" as const },
   section: { marginHorizontal: 16, marginBottom: 16 },
   sectionTitle: { fontSize: 15, fontWeight: "700" as const, color: Colors.textMuted, marginBottom: 10, textTransform: "uppercase" as const, letterSpacing: 0.5 },
@@ -112,7 +122,8 @@ const styles = StyleSheet.create({
   infoLabel: { fontSize: 12, color: Colors.textMuted },
   infoValue: { fontSize: 15, fontWeight: "700" as const, color: Colors.text, marginTop: 2 },
   menuItem: { flexDirection: "row", alignItems: "center", backgroundColor: Colors.surface, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 14, marginBottom: 8, borderWidth: 1, borderColor: Colors.border, gap: 12 },
-  menuText: { flex: 1, fontSize: 15, color: Colors.text, fontWeight: "600" as const },
+  menuText: { fontSize: 15, color: Colors.text, fontWeight: "600" as const },
+  menuSub: { fontSize: 11, color: Colors.textMuted, marginTop: 1 },
   logoutButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginHorizontal: 16, marginTop: 8, paddingVertical: 16, borderRadius: 14, backgroundColor: "rgba(230,57,70,0.1)", borderWidth: 1, borderColor: "rgba(230,57,70,0.2)" },
   logoutText: { color: Colors.danger, fontSize: 16, fontWeight: "700" as const },
   version: { textAlign: "center", color: Colors.textMuted, fontSize: 12, marginTop: 16 },

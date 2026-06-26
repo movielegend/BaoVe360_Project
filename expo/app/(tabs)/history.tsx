@@ -20,6 +20,7 @@ import {
 import { API } from "@/constants/api";
 import TapImage from "@/components/TapImage";
 import { formatVietnamTime, getPreferredCheckInImageUri, getPreferredCheckInPhotoUri } from "@/utils/helpers";
+import MLWatermark from "@/components/MLWatermark";
 
 interface CheckInRecord {
   id: number;
@@ -71,6 +72,7 @@ export default function HistoryScreen() {
 
   return (
     <View style={styles.container}>
+      <MLWatermark />
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Lịch sử chấm công</Text>
       </View>

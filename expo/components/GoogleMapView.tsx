@@ -76,7 +76,7 @@ export default function GoogleMapView({
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <style>
   html,body,#map{height:100%;margin:0;padding:0;background:#0A1628;}
-  .pin{background:#00C897;color:#fff;border-radius:50% 50% 50% 0;width:28px;height:28px;transform:rotate(-45deg);display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.4);}
+  .pin{background:#2563EB;color:#fff;border-radius:50% 50% 50% 0;width:28px;height:28px;transform:rotate(-45deg);display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.4);}
   .pin span{transform:rotate(45deg);font-size:13px;font-weight:700;}
   .label{background:rgba(0,0,0,.75);color:#fff;font-size:11px;padding:2px 6px;border-radius:4px;font-family:-apple-system,Roboto,sans-serif;white-space:nowrap;border:none;box-shadow:none;}
   .leaflet-tooltip-top:before,.leaflet-tooltip-bottom:before,.leaflet-tooltip-left:before,.leaflet-tooltip-right:before{display:none;}
@@ -107,7 +107,7 @@ export default function GoogleMapView({
   }
   var data = ${markersJson};
   data.forEach(function(m){
-    var color = m.color || '#00C897';
+    var color = m.color || '#2563EB';
     var icon = L.divIcon({
       className:'',
       html:'<div class="pin" style="background:'+color+'"><span></span></div>',
@@ -299,14 +299,14 @@ const styles = StyleSheet.create({
   overlay: { position: "absolute", top: 10, left: 10, right: 10 },
   typeRow: { flexDirection: "row", gap: 8, alignSelf: "flex-start", marginTop: 10 },
   typeBtn: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, backgroundColor: "rgba(0,0,0,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)" },
-  typeBtnActive: { backgroundColor: "rgba(0,200,151,0.22)", borderColor: "rgba(0,200,151,0.6)" },
+  typeBtnActive: { backgroundColor: "rgba(37,99,235,0.22)", borderColor: "rgba(37,99,235,0.6)" },
   typeBtnDisabled: { opacity: 0.7 },
   typeText: { color: "rgba(255,255,255,0.85)", fontSize: 12, fontWeight: "700" as const },
   typeTextActive: { color: "#fff" },
   searchWrap: { width: "100%" },
   searchRow: { flexDirection: "row", gap: 8 },
   searchInput: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, color: "#fff", fontSize: 14, fontWeight: "600" as const },
-  searchBtn: { paddingHorizontal: 14, borderRadius: 12, backgroundColor: "rgba(0,200,151,0.85)", alignItems: "center", justifyContent: "center" },
+  searchBtn: { paddingHorizontal: 14, borderRadius: 12, backgroundColor: "rgba(37,99,235,0.85)", alignItems: "center", justifyContent: "center" },
   searchBtnText: { color: "#fff", fontSize: 13, fontWeight: "800" as const },
   searchResults: { marginTop: 8, backgroundColor: "rgba(0,0,0,0.7)", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)", borderRadius: 12, overflow: "hidden" },
   searchItem: { paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.08)" },

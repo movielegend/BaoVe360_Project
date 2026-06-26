@@ -96,13 +96,16 @@ export async function normalizeFaceImage(uri: string): Promise<string | null> {
   }
 }
 
-/** Ảnh preview sau khi chụp (đồng bộ với chấm công) */
+/** Ảnh preview sau khi chụp (đồng bộ với chấm công).
+ *  Giữ độ phân giải cao (1280px) và nén nhẹ (0.92) để
+ *  face-api server có đủ chi tiết cho landmark detection chính xác.
+ */
 export async function prepareFacePreview(uri: string): Promise<string | null> {
   try {
     const out = await ImageManipulator.manipulateAsync(
       uri,
-      [{ resize: { width: 800 } }],
-      { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
+      [{ resize: { width: 1280 } }],
+      { compress: 0.92, format: ImageManipulator.SaveFormat.JPEG }
     );
     return out.uri;
   } catch {

@@ -1,3 +1,4 @@
+import MLWatermark from "@/components/MLWatermark";
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter, useFocusEffect } from "expo-router";
@@ -365,6 +366,7 @@ export default function AdminTargetsScreen() {
 
   return (
     <View style={styles.container}>
+      <MLWatermark />
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color={Colors.text} /></TouchableOpacity>
         <Text style={styles.headerTitle}>Quản lý mục tiêu</Text>
@@ -565,7 +567,7 @@ const styles = StyleSheet.create({
   detailRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 6 },
   detailText: { fontSize: 13, color: Colors.textMuted, flexShrink: 1 },
   badgeRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
-  rateBadge: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(0,200,151,0.1)", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20 },
+  rateBadge: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(37,99,235,0.1)", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20 },
   rateText: { color: Colors.secondary, fontSize: 13, fontWeight: "700" as const },
   dispatchBtn: { marginTop: 10, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.secondary, paddingVertical: 10, borderRadius: 10 },
   dispatchText: { color: "#fff", fontSize: 13, fontWeight: "700" as const },
@@ -578,12 +580,12 @@ const styles = StyleSheet.create({
   fieldLabel: { fontSize: 12, color: Colors.textMuted, marginTop: 4 },
   input: { backgroundColor: Colors.surfaceLight, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: Colors.text, fontSize: 14, borderWidth: 1, borderColor: Colors.border },
   rowInputs: { flexDirection: "row", gap: 8 },
-  pinBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "rgba(0,200,151,0.1)", borderRadius: 10, paddingVertical: 12, borderWidth: 1, borderColor: "rgba(0,200,151,0.3)" },
+  pinBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "rgba(37,99,235,0.1)", borderRadius: 10, paddingVertical: 12, borderWidth: 1, borderColor: "rgba(37,99,235,0.3)" },
   pinBtnText: { color: Colors.secondary, fontSize: 13, fontWeight: "700" as const },
   saveBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.secondary, borderRadius: 10, paddingVertical: 14, marginTop: 12 },
   saveText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
   empPick: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, backgroundColor: Colors.surface, borderRadius: 12, borderWidth: 1, borderColor: Colors.border },
-  empPickActive: { borderColor: Colors.secondary, backgroundColor: "rgba(0,200,151,0.08)" },
+  empPickActive: { borderColor: Colors.secondary, backgroundColor: "rgba(37,99,235,0.08)" },
   empPickSelected: { borderColor: Colors.textMuted },
   assignedTag: { fontSize: 12, color: Colors.textMuted, fontWeight: "700" as const },
   dispatchBar: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", gap: 10, padding: 16, backgroundColor: Colors.primary, borderTopWidth: 1, borderTopColor: Colors.border },

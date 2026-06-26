@@ -20,6 +20,7 @@ import {
 } from "react-native";
 import { Package, Wrench, CheckCircle, AlertTriangle, X, Camera, ChevronLeft } from "lucide-react-native";
 import { useAuth } from "@/providers/AuthProvider";
+import MLWatermark from "@/components/MLWatermark";
 
 interface EquipmentItem {
   id: string;
@@ -166,7 +167,9 @@ export default function EquipmentScreen() {
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
+    <View style={styles.container}>
+    <MLWatermark />
+    <ScrollView contentContainerStyle={styles.scroll}>
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Tủ đồ & Tài sản</Text>
         <Text style={styles.headerSubtitle}>Công cụ hỗ trợ đang được giao</Text>
@@ -300,6 +303,7 @@ export default function EquipmentScreen() {
         </View>
       </Modal>
     </ScrollView>
+    </View>
   );
 }
 

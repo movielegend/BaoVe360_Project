@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import MLWatermark from "@/components/MLWatermark";
 import Colors from '@/constants/colors';
 import { API } from '@/constants/api';
 import { useAuth } from '@/providers/AuthProvider';
@@ -50,7 +51,7 @@ interface ShiftAssignment {
 }
 
 const SHIFT_TEMPLATES: ShiftTemplate[] = [
-  { id: 1, name: 'Ca sáng', startTime: '06:00', endTime: '14:00', isNightShift: false, color: '#4CAF50' },
+  { id: 1, name: 'Ca sáng', startTime: '06:00', endTime: '14:00', isNightShift: false, color: '#2563EB' },
   { id: 2, name: 'Ca chiều', startTime: '14:00', endTime: '22:00', isNightShift: false, color: '#2196F3' },
   { id: 3, name: 'Ca đêm', startTime: '22:00', endTime: '06:00', isNightShift: true, color: '#FF6B35' },
 ];
@@ -338,6 +339,7 @@ export default function AdminShiftAssignmentScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
+      <MLWatermark />
       <View style={styles.header}>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
           <Ionicons name="arrow-back" size={24} color={Colors.text} />
@@ -489,7 +491,7 @@ const styles = StyleSheet.create({
     borderColor: Colors.border
   },
   pickerItemActive: { 
-    backgroundColor: 'rgba(0,200,151,0.1)', 
+    backgroundColor: 'rgba(37,99,235,0.1)', 
     borderColor: Colors.secondary 
   },
   pickerItemText: { fontSize: 15, color: Colors.textMuted, fontWeight: '500' },
@@ -498,7 +500,7 @@ const styles = StyleSheet.create({
   summary: {
     paddingHorizontal: 16,
     paddingVertical: 10,
-    backgroundColor: 'rgba(0,200,151,0.1)'
+    backgroundColor: 'rgba(37,99,235,0.1)'
   },
   summaryText: { fontSize: 14, color: Colors.secondary, fontWeight: '600' },
   
@@ -551,7 +553,7 @@ const styles = StyleSheet.create({
   },
   overtimeOptionActive: {
     borderColor: Colors.secondary,
-    backgroundColor: 'rgba(0,200,151,0.1)'
+    backgroundColor: 'rgba(37,99,235,0.1)'
   },
   overtimeOptionText: { fontSize: 15, color: Colors.textMuted, fontWeight: '700' },
   overtimeOptionTextActive: { color: Colors.secondary, fontWeight: '800' },

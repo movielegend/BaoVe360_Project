@@ -1,3 +1,4 @@
+import MLWatermark from "@/components/MLWatermark";
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter } from "expo-router";
@@ -164,6 +165,7 @@ export default function AdminEquipmentReportsScreen() {
 
   return (
     <View style={styles.container}>
+      <MLWatermark />
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
@@ -513,8 +515,9 @@ const styles = StyleSheet.create({
   // Card
   card: {
     flexDirection: "row", gap: 12,
-    backgroundColor: Colors.surface, borderRadius: 16,
-    padding: 12, borderWidth: 1, borderColor: Colors.border,
+    backgroundColor: Colors.surface, borderRadius: 18,
+    padding: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.08)",
+    shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 5,
   },
   cardThumb: { width: 72, height: 72, borderRadius: 12, backgroundColor: Colors.surfaceLight },
   cardThumbEmpty: { alignItems: "center", justifyContent: "center" },
@@ -569,7 +572,7 @@ const styles = StyleSheet.create({
   },
   reporterAvatar: {
     width: 40, height: 40, borderRadius: 12,
-    backgroundColor: "rgba(0,200,151,0.12)", alignItems: "center", justifyContent: "center",
+    backgroundColor: "rgba(37,99,235,0.12)", alignItems: "center", justifyContent: "center",
   },
   noteBox: {
     flexDirection: "row", gap: 8, alignItems: "flex-start",

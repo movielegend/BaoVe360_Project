@@ -1,3 +1,4 @@
+import MLWatermark from "@/components/MLWatermark";
 import Colors from "@/constants/colors";
 import { useRouter, useFocusEffect } from "expo-router";
 import React, { useState, useCallback } from "react";
@@ -185,6 +186,7 @@ export default function AdminPayrollScreen() {
 
   return (
     <View style={styles.container}>
+      <MLWatermark />
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color={Colors.text} /></TouchableOpacity>
         <View>
@@ -371,18 +373,18 @@ const styles = StyleSheet.create({
   actionRow: { flexDirection: "row", gap: 12, marginBottom: 16 },
   generateBtn: { flex: 1, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: Colors.secondary, paddingVertical: 14, borderRadius: 12 },
   generateText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
-  exportAllBtn: { flex: 1, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,200,151,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingVertical: 14, borderRadius: 12 },
+  exportAllBtn: { flex: 1, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(37,99,235,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingVertical: 14, borderRadius: 12 },
   exportAllText: { color: Colors.secondary, fontSize: 14, fontWeight: "700" as const },
   sectionTitle: { fontSize: 14, fontWeight: "700" as const, color: Colors.textMuted, textTransform: "uppercase" as const, letterSpacing: 0.5, marginBottom: 10 },
-  card: { backgroundColor: Colors.surface, borderRadius: 16, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
+  card: { backgroundColor: Colors.surface, borderRadius: 18, marginBottom: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 5 },
   cardContent: { padding: 14 },
   cardHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
   name: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
   code: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
   statusBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
   badgePending: { backgroundColor: "rgba(107,114,128,0.15)" },
-  badgeCalculated: { backgroundColor: "rgba(0,200,151,0.15)" },
-  badgePaid: { backgroundColor: "rgba(16,185,129,0.2)" },
+  badgeCalculated: { backgroundColor: "rgba(37,99,235,0.15)" },
+  badgePaid: { backgroundColor: "rgba(37,99,235,0.2)" },
   statusText: { fontSize: 11, fontWeight: "700" as const, color: Colors.text },
   salaryRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   salaryItem: { flexDirection: "row", alignItems: "center", gap: 6 },
@@ -391,7 +393,7 @@ const styles = StyleSheet.create({
   totalLabel: { fontSize: 12, fontWeight: "700" as const, color: Colors.secondary },
   totalValue: { fontSize: 16, fontWeight: "800" as const, color: Colors.secondary },
   cardActions: { flexDirection: "row", justifyContent: "space-between", gap: 10, paddingHorizontal: 14, paddingBottom: 14, borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: 10 },
-  exportBtnSmall: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(0,200,151,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
+  exportBtnSmall: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(37,99,235,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
   exportBtnSmallText: { color: Colors.secondary, fontSize: 12, fontWeight: "700" as const },
   statusToggleRow: { flexDirection: "row", gap: 8, flex: 1 },
   statusToggle: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border, paddingVertical: 8, borderRadius: 10 },
@@ -415,7 +417,7 @@ const styles = StyleSheet.create({
   totalRow: { flexDirection: "row", justifyContent: "space-between", paddingTop: 10, marginTop: 8, borderTopWidth: 1, borderTopColor: Colors.border },
   totalRowLabel: { fontSize: 14, fontWeight: "700" as const, color: Colors.text },
   totalRowValue: { fontSize: 18, fontWeight: "800" as const, color: Colors.secondary },
-  exportBtn: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,200,151,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingVertical: 14, borderRadius: 12, marginTop: 8 },
+  exportBtn: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(37,99,235,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingVertical: 14, borderRadius: 12, marginTop: 8 },
   exportText: { color: Colors.secondary, fontSize: 14, fontWeight: "700" as const },
   negative: { color: Colors.danger },
   positive: { color: Colors.success },

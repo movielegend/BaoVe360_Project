@@ -8,6 +8,7 @@ import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity
 import { Wallet, Calendar, CheckCircle, XCircle, MapPin, ChevronLeft } from "lucide-react-native";
 import TapImage from "@/components/TapImage";
 import { formatVietnamTime, getPreferredCheckInImageUri, getPreferredCheckInPhotoUri, getVietnamDateKey } from "@/utils/helpers";
+import MLWatermark from "@/components/MLWatermark";
 
 interface CheckInFromAPI {
   id: number;
@@ -195,7 +196,7 @@ export default function SalaryScreen() {
   const getDayStyle = (status: DayData["status"]) => {
     switch (status) {
       case "checked-in":
-        return { bg: "#10B98120", border: "#10B981", icon: CheckCircle, iconColor: "#10B981", label: "Đi làm" };
+        return { bg: "#2563EB20", border: "#2563EB", icon: CheckCircle, iconColor: "#2563EB", label: "Đi làm" };
       default:
         return { bg: "transparent", border: Colors.border, icon: XCircle, iconColor: Colors.textMuted, label: "" };
     }
@@ -233,6 +234,7 @@ export default function SalaryScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
+      <MLWatermark />
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Bảng lương</Text>
         <Text style={styles.headerSubtitle}>Tháng {monthYear}</Text>
@@ -396,7 +398,7 @@ export default function SalaryScreen() {
 
         <View style={styles.legend}>
           <View style={styles.legendItem}>
-            <CheckCircle size={16} color="#10B981" />
+            <CheckCircle size={16} color="#2563EB" />
             <Text style={styles.legendText}>Đi làm</Text>
           </View>
           <View style={styles.legendItem}>
@@ -623,7 +625,7 @@ const styles = StyleSheet.create({
   },
   detailHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
   typeBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
-  checkInBadge: { backgroundColor: "rgba(16,185,129,0.15)" },
+  checkInBadge: { backgroundColor: "rgba(37,99,235,0.15)" },
   checkOutBadge: { backgroundColor: "rgba(239,68,68,0.15)" },
   typeText: { fontSize: 11, fontWeight: "700" as const, color: Colors.text },
   detailDate: { fontSize: 12, color: Colors.textMuted, fontWeight: "600" as const },

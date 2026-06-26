@@ -1,3 +1,4 @@
+import MLWatermark from "@/components/MLWatermark";
 import Colors from "@/constants/colors";
 import { API } from "@/constants/api";
 import { useAuth } from "@/providers/AuthProvider";
@@ -200,6 +201,7 @@ export default function AdminMapScreen() {
 
   return (
     <View style={styles.container}>
+      <MLWatermark />
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
           <ChevronLeft size={24} color={Colors.text} />
@@ -250,7 +252,7 @@ export default function AdminMapScreen() {
                   style={[styles.empMarker, { left: toX(emp.longitude!) - 16, top: toY(emp.latitude!) - 16 }]}
                   onPress={() => setSelectedEmployee(emp)}
                 >
-                  <View style={[styles.empDot, { backgroundColor: Colors.success }]}>
+                  <View style={[styles.empDot, { backgroundColor: Colors.secondary }]}>
                     <User size={12} color="#fff" />
                   </View>
                   <View style={styles.pulseRing} />
@@ -290,8 +292,8 @@ export default function AdminMapScreen() {
               style={[styles.empCard, selectedEmployee?.userId === emp.userId && styles.empCardActive]}
               onPress={() => setSelectedEmployee(emp)}
             >
-              <View style={[styles.empAvatar, { backgroundColor: `${Colors.success}20` }]}>
-                <User size={20} color={Colors.success} />
+              <View style={[styles.empAvatar, { backgroundColor: `${Colors.secondary}20` }]}>
+                <User size={20} color={Colors.secondary} />
               </View>
               <View style={styles.empInfo}>
                 <Text style={styles.empName}>{emp.fullName}</Text>
@@ -300,7 +302,7 @@ export default function AdminMapScreen() {
                   {emp.targetName || "Đang trực"} {emp.team ? `· ${emp.team}` : ""}
                 </Text>
               </View>
-              <View style={[styles.statusDot, { backgroundColor: Colors.success }]} />
+              <View style={[styles.statusDot, { backgroundColor: Colors.secondary }]} />
             </TouchableOpacity>
           ))
         )}
@@ -383,17 +385,17 @@ const styles = StyleSheet.create({
   gridV: { position: "absolute", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(255,255,255,0.05)" },
   targetMarker: { position: "absolute", alignItems: "center" },
   targetDot: { width: 32, height: 32, borderRadius: 16, backgroundColor: Colors.surface, borderWidth: 2, alignItems: "center", justifyContent: "center", zIndex: 2 },
-  targetRadius: { position: "absolute", width: 80, height: 80, borderRadius: 40, backgroundColor: "rgba(0,200,151,0.08)", borderWidth: 1, borderColor: "rgba(0,200,151,0.2)", top: -24, left: -24, zIndex: 1 },
+  targetRadius: { position: "absolute", width: 80, height: 80, borderRadius: 40, backgroundColor: "rgba(37,99,235,0.08)", borderWidth: 1, borderColor: "rgba(37,99,235,0.2)", top: -24, left: -24, zIndex: 1 },
   targetLabel: { color: Colors.textMuted, fontSize: 10, marginTop: 4, fontWeight: "600" as const, backgroundColor: "rgba(0,0,0,0.6)", paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
   empMarker: { position: "absolute", alignItems: "center", justifyContent: "center", zIndex: 3 },
   empDot: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", zIndex: 2 },
-  pulseRing: { position: "absolute", width: 40, height: 40, borderRadius: 20, borderWidth: 2, borderColor: Colors.success, opacity: 0.4 },
+  pulseRing: { position: "absolute", width: 40, height: 40, borderRadius: 20, borderWidth: 2, borderColor: Colors.secondary, opacity: 0.4 },
   list: { flex: 1 },
   listContent: { padding: 16, paddingBottom: 24 },
   listTitle: { fontSize: 15, fontWeight: "700" as const, color: Colors.textMuted, marginBottom: 12, textTransform: "uppercase" as const, letterSpacing: 0.5 },
   emptyText: { color: Colors.textMuted, fontSize: 14, marginBottom: 12, lineHeight: 20 },
   empCard: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: Colors.surface, borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
-  empCardActive: { borderColor: Colors.secondary, backgroundColor: "rgba(0,200,151,0.08)" },
+  empCardActive: { borderColor: Colors.secondary, backgroundColor: "rgba(37,99,235,0.08)" },
   empAvatar: { width: 44, height: 44, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   empInfo: { flex: 1, gap: 2 },
   empName: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },

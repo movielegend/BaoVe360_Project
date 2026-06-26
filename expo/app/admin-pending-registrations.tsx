@@ -1,3 +1,4 @@
+import MLWatermark from "@/components/MLWatermark";
 import Colors from "@/constants/colors";
 import { API } from "@/constants/api";
 import TapImage from "@/components/TapImage";
@@ -62,7 +63,7 @@ function normalizePendingRegistration(raw: Record<string, unknown>): PendingRegi
 }
 
 function FrameCorners() {
-  const c = "#00C897";
+  const c = "#2563EB";
   const s = 22;
   const t = 3;
   return (
@@ -220,6 +221,7 @@ export default function AdminPendingRegistrationsScreen() {
 
   return (
     <View style={styles.container}>
+      <MLWatermark />
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
           <ChevronLeft size={24} color={Colors.text} />
@@ -373,11 +375,16 @@ const styles = StyleSheet.create({
   emptyText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
   card: {
     backgroundColor: Colors.surface,
-    borderRadius: 16,
+    borderRadius: 18,
     padding: 16,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: "rgba(255,255,255,0.08)",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 5,
   },
   cardHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 },
   avatar: {
@@ -427,7 +434,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     backgroundColor: "#0a1628",
     borderWidth: 1,
-    borderColor: "rgba(0,200,151,0.35)",
+    borderColor: "rgba(37,99,235,0.35)",
     position: "relative",
   },
   docImageTouch: { width: "100%", height: "100%" },

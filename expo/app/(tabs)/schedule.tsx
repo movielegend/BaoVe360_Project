@@ -18,6 +18,7 @@ import {
 } from "react-native";
 import { CalendarDays, Clock, FileText, Send, X, ChevronDown } from "lucide-react-native";
 import { API } from "@/constants/api";
+import MLWatermark from "@/components/MLWatermark";
 
 interface Request {
   id: number;
@@ -186,8 +187,9 @@ export default function ScheduleScreen() {
   }
 
   return (
-    <>
-      <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
+    <View style={styles.container}>
+      <MLWatermark />
+      <ScrollView contentContainerStyle={styles.scroll}>
         <View style={styles.header}>
           <Text style={styles.headerTitle}>Lịch làm việc</Text>
           <Text style={styles.headerTime}>Tháng {selectedMonth}/{selectedYear}</Text>
@@ -365,7 +367,7 @@ export default function ScheduleScreen() {
           </KeyboardAvoidingView>
         </TouchableOpacity>
       </Modal>
-    </>
+    </View>
   );
 }
 
@@ -403,7 +405,7 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: Colors.border
   },
-  pickerItemActive: { backgroundColor: 'rgba(0,200,151,0.1)', borderColor: Colors.secondary },
+  pickerItemActive: { backgroundColor: 'rgba(37,99,235,0.1)', borderColor: Colors.secondary },
   pickerItemText: { fontSize: 15, color: Colors.textMuted, fontWeight: '500' },
   pickerItemTextActive: { color: Colors.secondary, fontWeight: '700' },
 
@@ -504,7 +506,7 @@ const styles = StyleSheet.create({
   },
   requestTypeOptionActive: {
     borderColor: Colors.secondary,
-    backgroundColor: 'rgba(0,200,151,0.1)'
+    backgroundColor: 'rgba(37,99,235,0.1)'
   },
   requestTypeOptionText: { fontSize: 13, color: Colors.textMuted, fontWeight: '700' },
   requestTypeOptionTextActive: { color: Colors.secondary, fontWeight: '800' },

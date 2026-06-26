@@ -29,10 +29,14 @@ function AuthFlowWrapper() {
     const inAdminGroup = segments[0]?.startsWith("admin-");
     const inNotificationsGroup = segments[0] === "notifications";
     const inChangePasswordGroup = segments[0] === "change-password";
+    const inRegisterFaceGroup = segments[0] === "register-face";
+    const inTaskDetailGroup = segments[0] === "task-detail";
+    const inAdminTasksGroup = segments[0] === "admin-tasks";
+    const inLeaderTasksGroup = segments[0] === "leader-tasks";
 
     if (!isAuthenticated && !inAuthGroup) {
       router.replace("/login");
-    } else if (isAuthenticated && !inTabsGroup && !inAdminGroup && !inNotificationsGroup && !inChangePasswordGroup) {
+    } else if (isAuthenticated && !inTabsGroup && !inAdminGroup && !inNotificationsGroup && !inChangePasswordGroup && !inRegisterFaceGroup && !inTaskDetailGroup && !inAdminTasksGroup && !inLeaderTasksGroup) {
       router.replace("/(tabs)");
     }
   }, [isLoading, isAuthenticated, segments]);
@@ -70,6 +74,10 @@ function AuthFlowWrapper() {
       <Stack.Screen name="admin-notifications" options={{ headerShown: false }} />
       <Stack.Screen name="admin-timesheet" options={{ headerShown: false }} />
       <Stack.Screen name="admin-checkin-history" options={{ headerShown: false }} />
+      <Stack.Screen name="register-face" options={{ headerShown: false }} />
+      <Stack.Screen name="task-detail" options={{ headerShown: false }} />
+      <Stack.Screen name="admin-tasks" options={{ headerShown: false }} />
+      <Stack.Screen name="leader-tasks" options={{ headerShown: false }} />
     </Stack>
   );
 }

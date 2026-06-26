@@ -1,3 +1,4 @@
+import MLWatermark from "@/components/MLWatermark";
 import Colors from "@/constants/colors";
 import { API } from "@/constants/api";
 import { useRouter } from "expo-router";
@@ -65,10 +66,11 @@ export default function ForgotPasswordScreen() {
   };
 
   return (
-    <KeyboardAvoidingView 
-      behavior={Platform.OS === "ios" ? "padding" : "height"} 
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
       style={styles.container}
     >
+      <MLWatermark />
       <ScrollView 
         contentContainerStyle={styles.scroll} 
         keyboardShouldPersistTaps="handled"
@@ -173,6 +175,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 16,
+    shadowColor: Colors.secondary,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.4,
+    shadowRadius: 18,
+    elevation: 8,
   },
   title: { fontSize: 24, fontWeight: "800" as const, color: Colors.text },
   subtitle: { fontSize: 14, color: Colors.textMuted, marginTop: 8, textAlign: "center", lineHeight: 20 },
@@ -200,10 +207,15 @@ const styles = StyleSheet.create({
   input: { flex: 1, paddingVertical: 14, fontSize: 16, color: Colors.text },
   button: {
     backgroundColor: Colors.secondary,
-    borderRadius: 12,
+    borderRadius: 14,
     paddingVertical: 16,
     alignItems: "center",
     marginTop: 16,
+    shadowColor: Colors.secondary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    elevation: 8,
   },
   buttonText: { color: "#fff", fontSize: 16, fontWeight: "700" as const },
 });

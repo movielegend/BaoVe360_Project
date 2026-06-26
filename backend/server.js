@@ -19,14 +19,18 @@ const {
   parseEmbeddingPayload,
   serializeEmbedding,
   verifyFaceEmbedding,
+  verifyBestEmbedding,
+  cosineSimilarity,
 } = require('./utils/faceEmbedding');
 const {
+  analyzeFaceBuffer,
   analyzeFacePhoto,
+  preprocessBuffer,
   computeEmbeddingFromPhoto,
   bufferFromPhotoInput,
 } = require('./utils/faceRecognition');
 const { analyzeAntiSpoof } = require('./utils/geminiAntiSpoof');
-const { buildVerificationResult } = require('./utils/attendanceVerification');
+const { buildVerificationResult, GEMINI_FAKE_TYPES } = require('./utils/attendanceVerification');
 const { addWatermark } = require('./utils/watermark');
 function normalizeEmail(email) {
   return normalizeEmailUtil(email);
@@ -161,6 +165,8 @@ const storage = multer.diskStorage({
   filename: (req, file, cb) => cb(null, `${Date.now()}_${file.originalname}`),
 });
 const upload = multer({ storage });
+// In-memory storage for face registration (buffers passed directly to face-api)
+const uploadMemory = multer({ storage: multer.memoryStorage() });
 
 const dbConfig = {
   user: process.env.DB_USER || 'sa',
@@ -176,6 +182,182 @@ const dbConfig = {
 sql.connect(dbConfig)
   .then(async () => {
     console.log("✅ Connected to SQL Server");
+
+    // ── Schema migrations ────────────────────────────────────────────────────
+    try {
+      const pool = await getPool();
+      // Add embeddingLabel to FaceData if not present
+      await pool.request().query(`
+        IF NOT EXISTS (
+          SELECT 1 FROM sys.columns
+          WHERE object_id = OBJECT_ID('FaceData') AND name = 'embeddingLabel'
+        )
+        BEGIN
+          ALTER TABLE FaceData ADD embeddingLabel NVARCHAR(20) NULL;
+        END
+      `);
+
+      // Add 3-angle face photo columns to PendingRegistrations if not present
+      await pool.request().query(`
+        IF NOT EXISTS (
+          SELECT 1 FROM sys.columns
+          WHERE object_id = OBJECT_ID('PendingRegistrations') AND name = 'facePhotoFront'
+        )
+        BEGIN
+          ALTER TABLE PendingRegistrations ADD
+            facePhotoFront NVARCHAR(500) NULL,
+            facePhotoLeft  NVARCHAR(500) NULL,
+            facePhotoRight NVARCHAR(500) NULL;
+        END
+      `);
+      console.log("✅ DB schema up to date (FaceData embeddingLabel, PendingRegistrations face columns)");
+    } catch (e) {
+      console.error("❌ Schema migration error:", e.message);
+    }
+
+    // Task Management tables
+    try {
+      const pool = await getPool();
+      await pool.request().query(`
+        IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'Tasks')
+        BEGIN
+          CREATE TABLE Tasks (
+            id INT IDENTITY(1,1) PRIMARY KEY,
+            title NVARCHAR(200) NOT NULL,
+            description NVARCHAR(2000) NULL,
+            priority NVARCHAR(20) NOT NULL DEFAULT 'normal',
+            estimatedMinutes INT NULL,
+            locationNote NVARCHAR(500) NULL,
+            isActive BIT NOT NULL DEFAULT 1,
+            createdById INT NULL,
+            createdAt DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
+            updatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME()
+          );
+        END
+      `);
+      await pool.request().query(`
+        IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'TaskAssignments')
+        BEGIN
+          CREATE TABLE TaskAssignments (
+            id INT IDENTITY(1,1) PRIMARY KEY,
+            taskId INT NOT NULL REFERENCES Tasks(id),
+            userId INT NOT NULL REFERENCES Users(id),
+            assignedDate DATE NOT NULL,
+            deadline DATETIME2 NOT NULL,
+            status NVARCHAR(30) NOT NULL DEFAULT 'pending',
+            assignedById INT NULL REFERENCES Users(id),
+            note NVARCHAR(1000) NULL,
+            viewedAt DATETIME2 NULL,
+            startedAt DATETIME2 NULL,
+            completedAt DATETIME2 NULL,
+            createdAt DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
+            updatedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME()
+          );
+        END
+      `);
+      await pool.request().query(`
+        IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'TaskStatusHistory')
+        BEGIN
+          CREATE TABLE TaskStatusHistory (
+            id INT IDENTITY(1,1) PRIMARY KEY,
+            assignmentId INT NOT NULL REFERENCES TaskAssignments(id),
+            status NVARCHAR(30) NOT NULL,
+            note NVARCHAR(1000) NULL,
+            changedById INT NULL REFERENCES Users(id),
+            changedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME()
+          );
+        END
+      `);
+      await pool.request().query(`
+        IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'TaskExtensions')
+        BEGIN
+          CREATE TABLE TaskExtensions (
+            id INT IDENTITY(1,1) PRIMARY KEY,
+            assignmentId INT NOT NULL REFERENCES TaskAssignments(id),
+            requestedById INT NOT NULL REFERENCES Users(id),
+            reason NVARCHAR(1000) NOT NULL,
+            newDeadline DATETIME2 NOT NULL,
+            status NVARCHAR(20) NOT NULL DEFAULT 'approved',
+            createdAt DATETIME2 NOT NULL DEFAULT SYSDATETIME()
+          );
+        END
+      `);
+      console.log("✅ Task management tables ready");
+    } catch (e) {
+      console.error("❌ Task table migration error:", e.message);
+    }
+
+    // Task management column migrations
+    try {
+      const pool = await getPool();
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tasks') AND name = 'parentTaskId') ALTER TABLE Tasks ADD parentTaskId INT NULL REFERENCES Tasks(id)`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tasks') AND name = 'scheduledDate') ALTER TABLE Tasks ADD scheduledDate DATE NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tasks') AND name = 'scheduledStartTime') ALTER TABLE Tasks ADD scheduledStartTime NVARCHAR(10) NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tasks') AND name = 'scheduledEndTime') ALTER TABLE Tasks ADD scheduledEndTime NVARCHAR(10) NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tasks') AND name = 'requiresPhoto') ALTER TABLE Tasks ADD requiresPhoto BIT NOT NULL DEFAULT 0`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Tasks') AND name = 'requiresGPS') ALTER TABLE Tasks ADD requiresGPS BIT NOT NULL DEFAULT 0`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('TaskAssignments') AND name = 'completionNote') ALTER TABLE TaskAssignments ADD completionNote NVARCHAR(2000) NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('TaskAssignments') AND name = 'completionPhotoUri') ALTER TABLE TaskAssignments ADD completionPhotoUri NVARCHAR(500) NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('TaskAssignments') AND name = 'rating') ALTER TABLE TaskAssignments ADD rating INT NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('TaskExtensions') AND name = 'reviewedById') ALTER TABLE TaskExtensions ADD reviewedById INT NULL REFERENCES Users(id)`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('TaskExtensions') AND name = 'reviewedAt') ALTER TABLE TaskExtensions ADD reviewedAt DATETIME2 NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Users') AND name = 'leaderId') ALTER TABLE Users ADD leaderId INT NULL REFERENCES Users(id)`);
+      console.log("✅ Task column migrations done");
+    } catch (e) {
+      console.error("❌ Task column migration error:", e.message);
+    }
+
+    // Enterprise task management v2 schema
+    try {
+      const pool = await getPool();
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('Tasks') AND name='status') ALTER TABLE Tasks ADD status NVARCHAR(30) NOT NULL DEFAULT 'NEW'`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('Tasks') AND name='ownerId') ALTER TABLE Tasks ADD ownerId INT NULL REFERENCES Users(id)`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('Tasks') AND name='assignedTo') ALTER TABLE Tasks ADD assignedTo INT NULL REFERENCES Users(id)`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('Tasks') AND name='departmentId') ALTER TABLE Tasks ADD departmentId INT NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('Tasks') AND name='progress') ALTER TABLE Tasks ADD progress INT NOT NULL DEFAULT 0`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('Tasks') AND name='sla') ALTER TABLE Tasks ADD sla NVARCHAR(100) NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('Tasks') AND name='deadline') ALTER TABLE Tasks ADD deadline DATETIME2 NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('Tasks') AND name='startTime') ALTER TABLE Tasks ADD startTime NVARCHAR(10) NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('Tasks') AND name='endTime') ALTER TABLE Tasks ADD endTime NVARCHAR(10) NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('Tasks') AND name='viewedAt') ALTER TABLE Tasks ADD viewedAt DATETIME2 NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('Tasks') AND name='startedAt') ALTER TABLE Tasks ADD startedAt DATETIME2 NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('Tasks') AND name='completedAt') ALTER TABLE Tasks ADD completedAt DATETIME2 NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('Tasks') AND name='completionPhotoUri') ALTER TABLE Tasks ADD completionPhotoUri NVARCHAR(500) NULL`);
+      await pool.request().query(`
+        IF OBJECT_ID('dbo.Departments','U') IS NULL
+        CREATE TABLE Departments (id INT IDENTITY(1,1) PRIMARY KEY, name NVARCHAR(200) NOT NULL, code NVARCHAR(50) NULL, leaderId INT NULL, isActive BIT NOT NULL DEFAULT 1, createdAt DATETIME2 NOT NULL DEFAULT SYSDATETIME())
+      `);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('TaskStatusHistory') AND name='taskId') ALTER TABLE TaskStatusHistory ADD taskId INT NULL REFERENCES Tasks(id)`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('TaskStatusHistory') AND name='fromStatus') ALTER TABLE TaskStatusHistory ADD fromStatus NVARCHAR(30) NULL`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('TaskStatusHistory') AND name='toStatus') ALTER TABLE TaskStatusHistory ADD toStatus NVARCHAR(30) NULL`);
+      await pool.request().query(`IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('TaskStatusHistory') AND name='assignmentId' AND is_nullable=0) EXEC sp_executesql N'ALTER TABLE TaskStatusHistory ALTER COLUMN assignmentId INT NULL'`);
+      await pool.request().query(`IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('TaskExtensions') AND name='taskId') ALTER TABLE TaskExtensions ADD taskId INT NULL REFERENCES Tasks(id)`);
+      await pool.request().query(`IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('TaskExtensions') AND name='assignmentId' AND is_nullable=0) EXEC sp_executesql N'ALTER TABLE TaskExtensions ALTER COLUMN assignmentId INT NULL'`);
+      console.log("✅ Enterprise task v2 schema done");
+    } catch (e) {
+      console.error("❌ Enterprise task v2 migration error:", e.message);
+    }
+
+    // Soft-delete & account reactivation migration
+    try {
+      const pool = await getPool();
+      await pool.request().query(`
+        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Users') AND name = 'isDeleted')
+          ALTER TABLE Users ADD isDeleted BIT NOT NULL DEFAULT 0
+      `);
+      await pool.request().query(`
+        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Users') AND name = 'deletedAt')
+          ALTER TABLE Users ADD deletedAt DATETIME2 NULL
+      `);
+      await pool.request().query(`
+        IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('PendingRegistrations') AND name = 'reactivateUserId')
+          ALTER TABLE PendingRegistrations ADD reactivateUserId INT NULL
+      `);
+      console.log("✅ Soft-delete migration complete");
+    } catch (e) {
+      console.error("❌ Soft-delete migration error:", e.message);
+    }
+
     // Cập nhật các mẫu ca làm để đảm bảo đúng giờ
     try {
       const pool = await getPool();
@@ -441,6 +623,13 @@ function adminMiddleware(req, res, next) {
   next();
 }
 
+function leaderMiddleware(req, res, next) {
+  if (req.user.role !== 'leader') {
+    return res.status(403).json({ error: 'Leader only' });
+  }
+  next();
+}
+
 function adminOrLeaderMiddleware(req, res, next) {
   if (req.user.role !== 'admin' && req.user.role !== 'leader') {
     return res.status(403).json({ error: 'Admin or leader only' });
@@ -475,7 +664,7 @@ app.post('/api/auth/login', async (req, res) => {
     const { phone, password } = req.body;
     const pool = await getPool();
     const result = await pool.request().input('phone', sql.NVarChar, phone)
-      .query('SELECT * FROM Users WHERE phone = @phone AND isActive = 1');
+      .query('SELECT * FROM Users WHERE phone = @phone AND isActive = 1 AND isDeleted = 0');
     const user = result.recordset[0];
     if (!user) return res.status(400).json({ error: 'Số điện thoại hoặc mật khẩu không đúng' });
     if (user.status !== 'approved') return res.status(400).json({ error: 'Tài khoản chưa được duyệt' });
@@ -509,12 +698,19 @@ app.post('/api/auth/register', async (req, res) => {
     const { fullName, phone, password, idCard } = req.body;
     const pool = await getPool();
     const hash = await bcrypt.hash(password, 10);
-    await pool.request()
-      .input('fullName', sql.NVarChar, fullName)
+    // Detect if this person had a previously deleted account (for reactivation)
+    const delUser = await pool.request()
       .input('phone', sql.NVarChar, phone)
-      .input('passwordHash', sql.NVarChar, hash)
       .input('idCard', sql.NVarChar, idCard)
-      .query(`INSERT INTO PendingRegistrations (fullName, phone, idCard, passwordHash, status, createdAt) VALUES (@fullName, @phone, @idCard, @passwordHash, 'pending', SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'))`);
+      .query(`SELECT TOP 1 id FROM Users WHERE (phone = @phone OR idCard = @idCard) AND isDeleted = 1`);
+    const reactivateUserId = delUser.recordset[0]?.id ?? null;
+    await pool.request()
+      .input('fullName',         sql.NVarChar, fullName)
+      .input('phone',            sql.NVarChar, phone)
+      .input('passwordHash',     sql.NVarChar, hash)
+      .input('idCard',           sql.NVarChar, idCard)
+      .input('reactivateUserId', sql.Int,       reactivateUserId)
+      .query(`INSERT INTO PendingRegistrations (fullName, phone, idCard, passwordHash, reactivateUserId, status, createdAt) VALUES (@fullName, @phone, @idCard, @passwordHash, @reactivateUserId, 'pending', SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'))`);
     res.json({ message: 'Đăng ký thành công, vui lòng chờ admin duyệt' });
   } catch (e) {
     console.error(e);
@@ -522,88 +718,191 @@ app.post('/api/auth/register', async (req, res) => {
   }
 });
 
-app.post('/api/auth/register-with-images', upload.fields([{ name: 'idCardFront' }, { name: 'idCardBack' }, { name: 'facePhoto' }]), async (req, res) => {
-  try {
-    const { fullName, phone, email, password, idCard } = req.body;
-    if (!fullName?.trim() || !phone?.trim() || !idCard?.trim() || !password) {
-      return res.status(400).json({ error: 'Vui lòng nhập đầy đủ thông tin đăng ký' });
-    }
-    if (!/^[0-9]{10}$/.test(String(phone).trim())) {
-      return res.status(400).json({ error: 'Số điện thoại phải có 10 số' });
-    }
-    if (!/^[0-9]{12}$/.test(String(idCard).trim())) {
-      return res.status(400).json({ error: 'Số CCCD phải có 12 số' });
-    }
-    const emailNorm = email?.trim() ? normalizeEmail(email) : null;
-    if (emailNorm && !isValidEmail(emailNorm)) {
-      return res.status(400).json({ error: 'Email không hợp lệ' });
-    }
-    const pool = await getPool();
+app.post('/api/auth/register-with-images',
+  upload.fields([
+    { name: 'idCardFront' },
+    { name: 'idCardBack' },
+    { name: 'facePhoto' },    // legacy single-photo (kept for backward compat)
+    { name: 'photo_front' },  // new 3-angle system
+    { name: 'photo_left' },
+    { name: 'photo_right' },
+  ]),
+  async (req, res) => {
+    try {
+      const { fullName, phone, email, password, idCard } = req.body;
 
-    const dupPhone = await pool.request().input('phone', sql.NVarChar, phone.trim())
-      .query('SELECT id FROM Users WHERE phone = @phone');
-    if (dupPhone.recordset.length) {
-      return res.status(400).json({ error: 'Số điện thoại đã được đăng ký' });
-    }
-    if (emailNorm) {
-      const dupEmail = await pool.request().input('email', sql.NVarChar, emailNorm)
-        .query(`SELECT id FROM Users WHERE LOWER(email) = @email
-          UNION SELECT id FROM PendingRegistrations WHERE LOWER(email) = @email AND status = 'pending'`);
-      if (dupEmail.recordset.length) {
-        return res.status(400).json({ error: 'Email đã được sử dụng hoặc đang chờ duyệt' });
+      // ── Text field validation ──────────────────────────────────────────────
+      if (!fullName?.trim() || !phone?.trim() || !idCard?.trim() || !password) {
+        return res.status(400).json({ error: 'Vui lòng nhập đầy đủ thông tin đăng ký' });
+      }
+      if (!/^[0-9]{10}$/.test(String(phone).trim())) {
+        return res.status(400).json({ error: 'Số điện thoại phải có 10 số' });
+      }
+      if (!/^[0-9]{12}$/.test(String(idCard).trim())) {
+        return res.status(400).json({ error: 'Số CCCD phải có 12 số' });
+      }
+      const emailNorm = email?.trim() ? normalizeEmail(email) : null;
+      if (emailNorm && !isValidEmail(emailNorm)) {
+        return res.status(400).json({ error: 'Email không hợp lệ' });
+      }
+
+      // ── Duplicate checks (exclude soft-deleted accounts) ───────────────────
+      const pool = await getPool();
+      const dupPhone = await pool.request().input('phone', sql.NVarChar, phone.trim())
+        .query(`SELECT id FROM Users WHERE phone = @phone AND isDeleted = 0
+          UNION SELECT id FROM PendingRegistrations WHERE phone = @phone AND status = 'pending'`);
+      if (dupPhone.recordset.length) {
+        return res.status(400).json({ error: 'Số điện thoại đã được đăng ký hoặc đang chờ duyệt' });
+      }
+      if (emailNorm) {
+        const dupEmail = await pool.request().input('email', sql.NVarChar, emailNorm)
+          .query(`SELECT id FROM Users WHERE LOWER(email) = @email AND isDeleted = 0
+            UNION SELECT id FROM PendingRegistrations WHERE LOWER(email) = @email AND status = 'pending'`);
+        if (dupEmail.recordset.length) {
+          return res.status(400).json({ error: 'Email đã được sử dụng hoặc đang chờ duyệt' });
+        }
+      }
+      const dupIdUser = await pool.request().input('idCard', sql.NVarChar, idCard)
+        .query('SELECT id FROM Users WHERE idCard = @idCard AND isDeleted = 0');
+      if (dupIdUser.recordset.length) {
+        return res.status(400).json({ error: 'Số CCCD đã được đăng ký và sử dụng' });
+      }
+      const dupIdPending = await pool.request().input('idCard', sql.NVarChar, idCard)
+        .query("SELECT id FROM PendingRegistrations WHERE idCard = @idCard AND status = 'pending'");
+      if (dupIdPending.recordset.length) {
+        return res.status(400).json({ error: 'Số CCCD đã được đăng ký và đang chờ duyệt' });
+      }
+      // Detect if registering person previously had a deleted account (reactivation flow)
+      const delUser = await pool.request()
+        .input('phone', sql.NVarChar, phone.trim())
+        .input('idCard', sql.NVarChar, idCard.trim())
+        .query(`SELECT TOP 1 id FROM Users WHERE (phone = @phone OR idCard = @idCard) AND isDeleted = 1`);
+      const reactivateUserId = delUser.recordset[0]?.id ?? null;
+
+      // ── ID card photos ─────────────────────────────────────────────────────
+      const front = req.files['idCardFront'] ? `/uploads/${req.files['idCardFront'][0].filename}` : null;
+      const back  = req.files['idCardBack']  ? `/uploads/${req.files['idCardBack'][0].filename}`  : null;
+      if (!front || !back) {
+        return res.status(400).json({ error: 'Thiếu ảnh CCCD mặt trước hoặc mặt sau.' });
+      }
+
+      // ── Avatar (ảnh cá nhân) ───────────────────────────────────────────────
+      const avatarFile = req.files['facePhoto']?.[0];
+      if (!avatarFile) {
+        return res.status(400).json({ error: 'Thiếu ảnh cá nhân (ảnh đại diện). Vui lòng chụp ảnh cá nhân.' });
+      }
+
+      // ── Face recognition photos (3-angle, required) ───────────────────────
+      const frontFile = req.files['photo_front']?.[0];
+      const leftFile  = req.files['photo_left']?.[0];
+      const rightFile = req.files['photo_right']?.[0];
+
+      const hasThreeAngle = frontFile && leftFile && rightFile;
+      if (!hasThreeAngle) {
+        return res.status(400).json({
+          error: 'Thiếu ảnh khuôn mặt 3 góc. Vui lòng hoàn thành đăng ký khuôn mặt.',
+        });
+      }
+
+      // ── Quality validation for 3-angle photos ─────────────────────────────
+      if (hasThreeAngle) {
+        const angleChecks = [
+          { file: frontFile, angle: 'front', label: 'nhìn thẳng', allowTurnedFace: false },
+          { file: leftFile,  angle: 'left',  label: 'quay trái',  allowTurnedFace: true  },
+          { file: rightFile, angle: 'right', label: 'quay phải',  allowTurnedFace: true  },
+        ];
+        for (const { file, angle, label, allowTurnedFace } of angleChecks) {
+          const buf = fs.readFileSync(file.path);
+          const analysis = await analyzeFaceBuffer(buf, { allowTurnedFace });
+          if (!analysis?.ok) {
+            return res.status(422).json({
+              ok: false,
+              failedAngle: angle,
+              error: `Ảnh ${label}: ${FACE_QUALITY_MSG[analysis?.reason] || 'không đạt chất lượng. Vui lòng chụp lại.'}`,
+              reason: analysis?.reason,
+            });
+          }
+          console.info(`[REG_FACE_QUALITY] angle=${angle} OK conf=${analysis.faceConfidence?.toFixed(3)}`);
+        }
+      }
+
+      // ── Hash password and build file paths ────────────────────────────────
+      const hash            = await bcrypt.hash(password, 10);
+      const facePhotoPath   = `/uploads/${avatarFile.filename}`;
+      const facePhotoFront  = frontFile  ? `/uploads/${frontFile.filename}`  : null;
+      const facePhotoLeft   = leftFile   ? `/uploads/${leftFile.filename}`   : null;
+      const facePhotoRight  = rightFile  ? `/uploads/${rightFile.filename}`  : null;
+
+      // ── Insert PendingRegistration ─────────────────────────────────────────
+      await pool.request()
+        .input('fullName',         sql.NVarChar(200), fullName.trim())
+        .input('phone',            sql.NVarChar(20),  phone.trim())
+        .input('email',            sql.NVarChar(200), emailNorm)
+        .input('passwordHash',     sql.NVarChar(500), hash)
+        .input('idCard',           sql.NVarChar(20),  idCard.trim())
+        .input('front',            sql.NVarChar(500), front)
+        .input('back',             sql.NVarChar(500), back)
+        .input('facePhoto',        sql.NVarChar(500), facePhotoPath)
+        .input('facePhotoFront',   sql.NVarChar(500), facePhotoFront)
+        .input('facePhotoLeft',    sql.NVarChar(500), facePhotoLeft)
+        .input('facePhotoRight',   sql.NVarChar(500), facePhotoRight)
+        .input('reactivateUserId', sql.Int,           reactivateUserId)
+        .query(`
+          INSERT INTO PendingRegistrations
+            (fullName, phone, email, idCard, passwordHash,
+             idCardFrontImage, idCardBackImage, facePhoto,
+             facePhotoFront, facePhotoLeft, facePhotoRight,
+             reactivateUserId, status, createdAt)
+          VALUES
+            (@fullName, @phone, @email, @idCard, @passwordHash,
+             @front, @back, @facePhoto,
+             @facePhotoFront, @facePhotoLeft, @facePhotoRight,
+             @reactivateUserId, 'pending', SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'))
+        `);
+
+      console.log(`[REGISTER] New pending: ${fullName} ${phone} 3-angle=${hasThreeAngle}`);
+      res.json({ message: 'Đăng ký thành công, vui lòng chờ admin duyệt' });
+    } catch (e) {
+      console.error(e);
+      if (e.message?.includes('UNIQUE KEY') || e.message?.includes('duplicate key')) {
+        res.status(400).json({ error: 'Số CCCD hoặc số điện thoại đã được đăng ký' });
+      } else {
+        res.status(500).json({ error: e.message });
       }
     }
-    
-    const checkUserResult = await pool.request()
-      .input('idCard', sql.NVarChar, idCard)
-      .query('SELECT id FROM Users WHERE idCard = @idCard');
-    
-    if (checkUserResult.recordset.length > 0) {
-      return res.status(400).json({ error: 'Số CCCD đã được đăng ký và sử dụng' });
-    }
-    
-    const checkPendingResult = await pool.request()
-      .input('idCard', sql.NVarChar, idCard)
-      .query('SELECT id FROM PendingRegistrations WHERE idCard = @idCard AND status = \'pending\'');
-    
-    if (checkPendingResult.recordset.length > 0) {
-      return res.status(400).json({ error: 'Số CCCD đã được đăng ký và đang chờ duyệt' });
-    }
-    
-    const hash = await bcrypt.hash(password, 10);
-    const front = req.files['idCardFront'] ? `/uploads/${req.files['idCardFront'][0].filename}` : null;
-    const back = req.files['idCardBack'] ? `/uploads/${req.files['idCardBack'][0].filename}` : null;
-    const facePhoto = req.files['facePhoto'] ? `/uploads/${req.files['facePhoto'][0].filename}` : null;
+  }
+);
 
-    if (!front || !back) {
-      return res.status(400).json({ error: 'Thiếu ảnh CCCD mặt trước hoặc mặt sau.' });
-    }
-    if (!facePhoto) {
-      return res.status(400).json({ error: 'Thiếu ảnh khuôn mặt. Vui lòng chụp ảnh khuôn mặt để đăng ký.' });
-    }
-    
-    await pool.request()
-      .input('fullName', sql.NVarChar, fullName)
-      .input('phone', sql.NVarChar, phone)
-      .input('email', sql.NVarChar, emailNorm)
-      .input('passwordHash', sql.NVarChar, hash)
-      .input('idCard', sql.NVarChar, idCard)
-      .input('front', sql.NVarChar, front)
-      .input('back', sql.NVarChar, back)
-      .input('facePhoto', sql.NVarChar, facePhoto)
-      .query(`INSERT INTO PendingRegistrations (fullName, phone, email, idCard, passwordHash, idCardFrontImage, idCardBackImage, facePhoto, status, createdAt) 
-               VALUES (@fullName, @phone, @email, @idCard, @passwordHash, @front, @back, @facePhoto, 'pending', SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00'))`);
-    
-    res.json({ message: 'Đăng ký thành công, vui lòng chờ admin duyệt' });
-  } catch (e) {
-    console.error(e);
-    if (e.message.includes('UNIQUE KEY') || e.message.includes('duplicate key')) {
-      res.status(400).json({ error: 'Số CCCD hoặc số điện thoại đã được đăng ký' });
-    } else {
-      res.status(500).json({ error: e.message });
+// Public endpoint — no auth required — validates a single face photo quality.
+// Used during registration wizard (user not logged in yet).
+app.post('/api/auth/validate-face-quality',
+  uploadMemory.single('photo'),
+  async (req, res) => {
+    try {
+      const buffer = req.file?.buffer;
+      if (!buffer?.length) {
+        return res.status(400).json({ ok: false, error: 'Thiếu ảnh. Vui lòng chụp lại.' });
+      }
+      const angle = req.body?.angle || 'front';
+      const allowTurnedFace = angle === 'left' || angle === 'right';
+
+      console.log(`[VALIDATE_FACE] angle=${angle} size=${buffer.length}B`);
+      const analysis = await analyzeFaceBuffer(buffer, { allowTurnedFace });
+
+      if (!analysis?.ok) {
+        const errMsg = FACE_QUALITY_MSG[analysis?.reason] || 'Ảnh chưa đạt yêu cầu. Vui lòng chụp lại.';
+        console.info(`[VALIDATE_FACE] FAIL angle=${angle} reason=${analysis?.reason}`);
+        return res.status(422).json({ ok: false, reason: analysis?.reason, error: errMsg });
+      }
+
+      console.info(`[VALIDATE_FACE] OK angle=${angle} conf=${analysis.faceConfidence?.toFixed(3)}`);
+      res.json({ ok: true, faceConfidence: analysis.faceConfidence });
+    } catch (e) {
+      console.error('/api/auth/validate-face-quality error:', e);
+      res.status(500).json({ ok: false, error: 'Lỗi server khi kiểm tra ảnh.' });
     }
   }
-});
+);
 
 /** Quên mật khẩu: xác minh SĐT + CCCD (khớp hồ sơ đã duyệt) rồi đặt mật khẩu mới */
 app.post('/api/auth/forgot-password', async (req, res) => {
@@ -633,7 +932,7 @@ app.post('/api/auth/forgot-password', async (req, res) => {
       .input('phone', sql.NVarChar, phoneInput)
       .input('idCard', sql.NVarChar, idCardNorm)
       .query(`SELECT id, status FROM Users
-              WHERE phone = @phone AND idCard = @idCard AND isActive = 1`);
+              WHERE phone = @phone AND idCard = @idCard AND isActive = 1 AND isDeleted = 0`);
 
     const user = result.recordset[0];
     if (!user) {
@@ -954,10 +1253,11 @@ async function verifyAttendancePayload({ pool: poolRef, userId, body }) {
     };
   }
 
-  const faceRow = await poolRef.request()
+  // Load ALL stored embeddings (multiple angles / registrations)
+  const faceRows = await poolRef.request()
     .input('userId', sql.Int, userId)
-    .query('SELECT TOP 1 id, faceEmbedding FROM FaceData WHERE userId = @userId ORDER BY updatedAt DESC');
-  if (!faceRow.recordset[0]?.faceEmbedding) {
+    .query('SELECT id, faceEmbedding FROM FaceData WHERE userId = @userId AND faceEmbedding IS NOT NULL ORDER BY updatedAt DESC');
+  if (!faceRows.recordset.length) {
     writeAttendanceVerificationLog({
       userId,
       checkType: normalizedType,
@@ -995,11 +1295,13 @@ async function verifyAttendancePayload({ pool: poolRef, userId, body }) {
     };
   }
 
-  const faceMatch = verifyFaceEmbedding(
-    faceRow.recordset[0].faceEmbedding,
+  // Compare against ALL stored embeddings, take best result
+  const storedRaws = faceRows.recordset.map((r) => r.faceEmbedding);
+  const faceMatch = verifyBestEmbedding(
+    storedRaws,
     neutralAnalysis.embedding,
     neutralAnalysis.model,
-    { faceConfidence: neutralAnalysis.faceConfidence ?? 1.0 }
+    { faceConfidence: neutralAnalysis.faceConfidence ?? 1.0, userId },
   );
   if (!faceMatch.ok) {
     writeAttendanceVerificationLog({
@@ -1043,7 +1345,8 @@ async function verifyAttendancePayload({ pool: poolRef, userId, body }) {
   const verification = buildVerificationResult({
     gpsVerified: true,
     neutralAnalysis,
-    storedEmbedding: faceRow.recordset[0].faceEmbedding,
+    storedEmbeddings: storedRaws,
+    precomputedFaceMatch: faceMatch,  // reuse already-computed best-match result
     geminiResult,
   });
 
@@ -1123,16 +1426,20 @@ app.post('/api/face-data/verify', authMiddleware, async (req, res) => {
     const { photoUri } = req.body;
     if (!photoUri) return res.status(400).json({ error: 'Thiếu ảnh.' });
     const pool = await getPool();
-    const row = await pool.request()
+    const rows = await pool.request()
       .input('userId', sql.Int, req.user.id)
-      .query('SELECT TOP 1 faceEmbedding FROM FaceData WHERE userId = @userId ORDER BY updatedAt DESC');
-    if (!row.recordset[0]?.faceEmbedding) {
+      .query('SELECT faceEmbedding FROM FaceData WHERE userId = @userId AND faceEmbedding IS NOT NULL ORDER BY updatedAt DESC');
+    if (!rows.recordset.length) {
       return res.status(400).json({ error: 'Chưa có dữ liệu khuôn mặt đăng ký.' });
     }
     const live = await computeEmbeddingFromPhoto(photoUri, uploadDir);
     if (!live?.embedding) return res.status(400).json({ error: 'Không phát hiện khuôn mặt trong ảnh.' });
-    const verify = verifyFaceEmbedding(row.recordset[0].faceEmbedding, live.embedding, live.model);
-    res.json({ ok: verify.ok, score: verify.score, threshold: verify.threshold, model: live.model });
+    const storedRaws = rows.recordset.map((r) => r.faceEmbedding);
+    const verify = verifyBestEmbedding(storedRaws, live.embedding, live.model, {
+      faceConfidence: live.faceConfidence ?? 1.0,
+      userId: req.user.id,
+    });
+    res.json({ ok: verify.ok, score: verify.compositeScore ?? verify.score, threshold: verify.threshold, model: live.model, zone: verify.zone });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -1178,30 +1485,219 @@ app.post('/api/face-data/register', authMiddleware, async (req, res) => {
   }
 });
 
-app.post('/api/face-data/sync-embedding', authMiddleware, async (req, res) => {
+// Validate a single photo quality without storing (used for per-step quality check in multi-photo registration).
+// Returns { ok, faceConfidence, quality, reason } so the client can gate "Next" per step.
+app.post('/api/face-data/validate-photo', authMiddleware, async (req, res) => {
   try {
-    const pool = await getPool();
-    const row = await pool.request()
-      .input('userId', sql.Int, req.user.id)
-      .query('SELECT TOP 1 id, photoUri FROM FaceData WHERE userId = @userId ORDER BY updatedAt DESC');
-
-    if (!row.recordset[0]?.photoUri) {
-      return res.status(400).json({ error: 'Chưa có ảnh khuôn mặt. Vui lòng chờ admin duyệt hoặc đăng ký ảnh.' });
+    const { photoUri, angle } = req.body;
+    if (!photoUri) return res.status(400).json({ error: 'Thiếu ảnh.' });
+    const allowTurnedFace = angle === 'left' || angle === 'right';
+    const analysis = await analyzeFacePhoto(photoUri, uploadDir, { allowTurnedFace });
+    if (!analysis?.ok) {
+      return res.status(422).json({
+        ok: false,
+        reason: analysis?.reason || 'UNKNOWN',
+        faceConfidence: analysis?.faceConfidence ?? 0,
+        quality: analysis?.quality || null,
+        error: FACE_QUALITY_MSG[analysis?.reason] || 'Ảnh chưa đạt yêu cầu. Vui lòng chụp lại.',
+      });
     }
+    res.json({
+      ok: true,
+      faceConfidence: analysis.faceConfidence,
+      quality: analysis.quality,
+    });
+  } catch (e) {
+    console.error('/api/face-data/validate-photo error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
 
-    const computed = await computeEmbeddingFromPhoto(row.recordset[0].photoUri, uploadDir);
+const FACE_QUALITY_MSG = {
+  NO_FACE:             'Không phát hiện khuôn mặt. Đảm bảo mặt nhìn rõ vào camera.',
+  MULTIPLE_FACES:      'Phát hiện nhiều hơn 1 khuôn mặt. Chỉ để 1 người trong khung hình.',
+  LOW_FACE_CONFIDENCE: 'Khuôn mặt không rõ. Đứng ở nơi đủ sáng và nhìn thẳng vào camera.',
+  FACE_TOO_SMALL:      'Khuôn mặt quá nhỏ. Đưa mặt lại gần camera hơn.',
+  IMAGE_TOO_DARK:      'Ảnh quá tối. Vui lòng ra nơi sáng hơn.',
+  IMAGE_OVEREXPOSED:   'Ảnh quá sáng. Tránh ánh sáng chiếu thẳng vào mặt.',
+  IMAGE_TOO_BLURRY:    'Ảnh bị mờ. Giữ yên tay và camera khi chụp.',
+  FACE_YAW_TOO_HIGH:   'Khuôn mặt quay quá nhiều. Nhìn thẳng vào camera.',
+  FACE_ROLL_TOO_HIGH:  'Khuôn mặt nghiêng quá nhiều. Giữ đầu thẳng đứng.',
+  FACE_POSSIBLY_OCCLUDED: 'Khuôn mặt bị che khuất. Bỏ kính, khẩu trang hoặc vật che mặt.',
+  INVALID_IMAGE:       'Ảnh không hợp lệ. Vui lòng chụp lại.',
+};
+
+const ANGLE_LABELS = { front: 'nhìn thẳng', left: 'quay trái', right: 'quay phải' };
+
+// Register 3-angle face photos via FormData (photo_front / photo_left / photo_right).
+// Replaces ALL existing FaceData rows for the user, stores 3 labeled embeddings.
+const MULTI_REG_ANGLES = [
+  { field: 'photo_front', angle: 'front', allowTurnedFace: false },
+  { field: 'photo_left',  angle: 'left',  allowTurnedFace: true  },
+  { field: 'photo_right', angle: 'right', allowTurnedFace: true  },
+];
+
+app.post(
+  '/api/face-data/register-multi',
+  authMiddleware,
+  uploadMemory.fields([
+    { name: 'photo_front', maxCount: 1 },
+    { name: 'photo_left',  maxCount: 1 },
+    { name: 'photo_right', maxCount: 1 },
+  ]),
+  async (req, res) => {
+    try {
+      // Step 1 — validate each uploaded file and compute embedding
+      const results = [];
+      for (const { field, angle, allowTurnedFace } of MULTI_REG_ANGLES) {
+        const file = req.files?.[field]?.[0];
+        if (!file?.buffer?.length) {
+          return res.status(400).json({
+            ok: false, failedAngle: angle,
+            error: `Thiếu ảnh ${ANGLE_LABELS[angle]}. Vui lòng chụp lại.`,
+          });
+        }
+
+        const analysis = await analyzeFaceBuffer(file.buffer, { allowTurnedFace });
+        if (!analysis?.ok) {
+          return res.status(422).json({
+            ok: false,
+            failedAngle: angle,
+            reason: analysis?.reason,
+            error: `Ảnh ${ANGLE_LABELS[angle]}: ${FACE_QUALITY_MSG[analysis?.reason] || 'không đạt chất lượng. Vui lòng chụp lại.'}`,
+          });
+        }
+        results.push({ angle, analysis, buffer: file.buffer });
+      }
+
+      // Step 2 — Gemini anti-spoof on the front photo
+      const frontBuf = results.find((r) => r.angle === 'front')?.buffer;
+      if (frontBuf) {
+        const antiSpoof = await analyzeAntiSpoof(frontBuf).catch(() => null);
+        if (antiSpoof && GEMINI_FAKE_TYPES.has(antiSpoof.type)) {
+          return res.status(422).json({
+            ok: false, failedAngle: 'front', reason: antiSpoof.type,
+            error: 'Ảnh nhìn thẳng không hợp lệ. Vui lòng chụp trực tiếp bằng camera, không dùng ảnh in hoặc ảnh màn hình.',
+          });
+        }
+      }
+
+      // Step 3 — reject if any two angles produce near-identical embeddings (same photo submitted twice)
+      for (let i = 0; i < results.length; i++) {
+        for (let j = i + 1; j < results.length; j++) {
+          const sim = cosineSimilarity(results[i].analysis.embedding, results[j].analysis.embedding);
+          if (sim > 0.998) {
+            return res.status(400).json({
+              ok: false, failedAngle: results[j].angle, reason: 'DUPLICATE_PHOTO',
+              error: `Ảnh "${ANGLE_LABELS[results[i].angle]}" và "${ANGLE_LABELS[results[j].angle]}" giống hệt nhau. Hãy chụp đúng góc yêu cầu.`,
+            });
+          }
+        }
+      }
+
+      // Step 4 — save preprocessed photos and insert embeddings
+      const pool = await getPool();
+      await pool.request()
+        .input('userId', sql.Int, req.user.id)
+        .query('DELETE FROM FaceData WHERE userId = @userId');
+
+      for (const { angle, analysis, buffer } of results) {
+        // Save preprocessed JPEG (same data that produced the embedding) to uploads/
+        const preprocessed = await preprocessBuffer(buffer);
+        const filename = `face_${angle}_${Date.now()}_${req.user.id}.jpg`;
+        const filepath = path.join(uploadDir, filename);
+        fs.writeFileSync(filepath, preprocessed);
+        const savedPath = `/uploads/${filename}`;
+
+        const embeddingBuf = serializeEmbedding(analysis.embedding, analysis.model);
+        await pool.request()
+          .input('userId',         sql.Int,              req.user.id)
+          .input('photoUri',       sql.NVarChar(500),    savedPath)
+          .input('faceEmbedding',  sql.VarBinary(sql.MAX), embeddingBuf)
+          .input('embeddingLabel', sql.NVarChar(20),     angle)
+          .query(`
+            INSERT INTO FaceData (userId, photoUri, faceEmbedding, embeddingLabel)
+            VALUES (@userId, @photoUri, @faceEmbedding, @embeddingLabel)
+          `);
+      }
+
+      console.log(`[FACE_MULTI_REG] userId=${req.user.id} — 3 embeddings stored (front/left/right)`);
+      res.json({ ok: true, message: 'Đăng ký khuôn mặt thành công với 3 góc chụp', count: 3 });
+    } catch (e) {
+      console.error('/api/face-data/register-multi error:', e);
+      res.status(500).json({ error: e.message });
+    }
+  }
+);
+
+// Add an additional embedding (e.g., angle/glasses variation) WITHOUT replacing existing.
+// Allows the system to store multiple references per user and take the best match.
+// Max 3 additional embeddings to avoid DB bloat.
+app.post('/api/face-data/add-embedding', authMiddleware, async (req, res) => {
+  try {
+    const { photoUri } = req.body;
+    if (!photoUri) return res.status(400).json({ error: 'Thiếu ảnh khuôn mặt.' });
+
+    const computed = await computeEmbeddingFromPhoto(photoUri, uploadDir);
     if (!computed?.embedding?.length) {
-      return res.status(400).json({ error: 'Không thể phân tích ảnh khuôn mặt đã lưu.' });
+      return res.status(400).json({ error: 'Không phát hiện khuôn mặt. Vui lòng chụp lại ở nơi đủ sáng.' });
     }
     const embeddingBuf = serializeEmbedding(computed.embedding, computed.model);
     if (!embeddingBuf) return res.status(400).json({ error: 'Dữ liệu khuôn mặt không hợp lệ.' });
 
+    const pool = await getPool();
+    const countRow = await pool.request()
+      .input('userId', sql.Int, req.user.id)
+      .query('SELECT COUNT(*) AS cnt FROM FaceData WHERE userId = @userId');
+    const count = countRow.recordset[0]?.cnt ?? 0;
+    if (count >= 4) {
+      return res.status(400).json({ error: 'Đã đạt giới hạn 4 embedding. Hãy dùng "Đăng ký lại" để thay thế.' });
+    }
+
+    const savedPhotoPath = saveBase64FacePhoto(photoUri, req.user.id, 'face_extra');
     await pool.request()
       .input('userId', sql.Int, req.user.id)
+      .input('photoUri', sql.NVarChar, savedPhotoPath)
       .input('faceEmbedding', sql.VarBinary(sql.MAX), embeddingBuf)
-      .query(`UPDATE FaceData SET faceEmbedding = @faceEmbedding, updatedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE userId = @userId`);
+      .query(`INSERT INTO FaceData (userId, photoUri, faceEmbedding) VALUES (@userId, @photoUri, @faceEmbedding)`);
 
-    res.json({ message: 'Đã đồng bộ dữ liệu khuôn mặt' });
+    res.json({ message: 'Thêm ảnh khuôn mặt thành công', totalEmbeddings: count + 1 });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Re-compute embeddings from all stored photos for this user (runs through new preprocessBuffer pipeline).
+// Call this once after deploying the new faceRecognition.js to make stored embeddings consistent.
+app.post('/api/face-data/sync-embedding', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const rows = await pool.request()
+      .input('userId', sql.Int, req.user.id)
+      .query('SELECT id, photoUri FROM FaceData WHERE userId = @userId AND photoUri IS NOT NULL ORDER BY updatedAt DESC');
+
+    if (!rows.recordset.length) {
+      return res.status(400).json({ error: 'Chưa có ảnh khuôn mặt. Vui lòng chờ admin duyệt hoặc đăng ký ảnh.' });
+    }
+
+    let synced = 0;
+    for (const row of rows.recordset) {
+      const computed = await computeEmbeddingFromPhoto(row.photoUri, uploadDir);
+      if (!computed?.embedding?.length) continue;
+      const embeddingBuf = serializeEmbedding(computed.embedding, computed.model);
+      if (!embeddingBuf) continue;
+      await pool.request()
+        .input('id', sql.Int, row.id)
+        .input('faceEmbedding', sql.VarBinary(sql.MAX), embeddingBuf)
+        .query(`UPDATE FaceData SET faceEmbedding = @faceEmbedding, updatedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id = @id`);
+      synced++;
+    }
+
+    if (!synced) {
+      return res.status(400).json({ error: 'Không thể phân tích ảnh khuôn mặt đã lưu.' });
+    }
+    res.json({ message: `Đã đồng bộ ${synced}/${rows.recordset.length} ảnh khuôn mặt` });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -1693,6 +2189,7 @@ app.get('/api/users', authMiddleware, adminOrLeaderMiddleware, async (req, res) 
           u.idCard,
           u.idCardFrontImage,
           u.idCardBackImage,
+          u.avatar,
           u.role,
           u.title,
           u.team,
@@ -1700,7 +2197,7 @@ app.get('/api/users', authMiddleware, adminOrLeaderMiddleware, async (req, res) 
           u.allowanceCoefficient,
           u.status,
           u.isActive,
-          f.photoUri AS facePhotoUri,
+          COALESCE(u.avatar, f.photoUri) AS facePhotoUri,
           CASE WHEN f.photoUri IS NULL THEN 0 ELSE 1 END AS hasFaceData
         FROM Users u
         OUTER APPLY (
@@ -1709,7 +2206,7 @@ app.get('/api/users', authMiddleware, adminOrLeaderMiddleware, async (req, res) 
           WHERE userId = u.id
           ORDER BY updatedAt DESC
         ) f
-        WHERE u.isActive = 1 ${teamFilter}
+        WHERE u.isActive = 1 AND u.isDeleted = 0 ${teamFilter}
         ORDER BY u.createdAt DESC
       `);
     res.json(result.recordset);
@@ -1738,17 +2235,17 @@ app.get('/api/users/:id', authMiddleware, adminOrLeaderMiddleware, async (req, r
       }
     }
     const result = await request.query(`
-      SELECT 
+      SELECT
         u.id, u.userCode, u.fullName, u.phone, u.email, u.idCard,
-        u.idCardFrontImage, u.idCardBackImage,
+        u.idCardFrontImage, u.idCardBackImage, u.avatar,
         u.role, u.title, u.team, u.joinDate, u.status,
-        f.photoUri AS facePhotoUri,
+        COALESCE(u.avatar, f.photoUri) AS facePhotoUri,
         CASE WHEN f.photoUri IS NULL THEN 0 ELSE 1 END AS hasFaceData
       FROM Users u
       OUTER APPLY (
         SELECT TOP 1 photoUri FROM FaceData WHERE userId = u.id ORDER BY updatedAt DESC
       ) f
-      WHERE u.id = @id AND u.isActive = 1 ${teamFilter}
+      WHERE u.id = @id AND u.isActive = 1 AND u.isDeleted = 0 ${teamFilter}
     `);
     const row = result.recordset[0];
     if (!row) return res.status(404).json({ error: 'Không tìm thấy nhân viên' });
@@ -1763,7 +2260,7 @@ app.put('/api/users/:id/approve', authMiddleware, adminMiddleware, async (req, r
   try {
     const pool = await getPool();
     await pool.request().input('id', sql.Int, req.params.id)
-      .query("UPDATE Users SET status = 'approved' WHERE id = @id");
+      .query("UPDATE Users SET status = 'approved', isActive = 1 WHERE id = @id");
     res.json({ message: 'Duyệt tài khoản thành công' });
   } catch (e) {
     console.error(e);
@@ -2000,7 +2497,7 @@ app.get('/api/location/employees', authMiddleware, adminOrLeaderMiddleware, asyn
         ) l
         LEFT JOIN Shifts s ON u.id = s.userId AND s.shiftDate = CAST(SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') AS DATE)
         LEFT JOIN Targets t ON s.targetId = t.id
-        WHERE u.isActive = 1 AND u.role <> 'admin' AND u.status = 'approved'
+        WHERE u.isActive = 1 AND u.isDeleted = 0 AND u.role <> 'admin' AND u.status = 'approved'
         ORDER BY u.createdAt DESC
       `);
     res.json(result.recordset);
@@ -2056,7 +2553,9 @@ app.get('/api/admin/pending-registrations', authMiddleware, adminMiddleware, asy
     const pool = await getPool();
     const result = await pool.request()
       .query(`SELECT id, fullName, phone, email, idCard,
-        idCardFrontImage, idCardBackImage, facePhoto, status, createdAt
+        idCardFrontImage, idCardBackImage, facePhoto,
+        facePhotoFront, facePhotoLeft, facePhotoRight,
+        status, createdAt
         FROM PendingRegistrations WHERE status = 'pending' ORDER BY createdAt DESC`);
     const rows = (result.recordset || []).map((row) => ({
       id: row.id,
@@ -2067,6 +2566,9 @@ app.get('/api/admin/pending-registrations', authMiddleware, adminMiddleware, asy
       idCardFrontImage: row.idCardFrontImage || null,
       idCardBackImage: row.idCardBackImage || null,
       facePhoto: row.facePhoto || null,
+      facePhotoFront: row.facePhotoFront || null,
+      facePhotoLeft: row.facePhotoLeft || null,
+      facePhotoRight: row.facePhotoRight || null,
       status: row.status,
       createdAt: row.createdAt,
     }));
@@ -2079,67 +2581,197 @@ app.get('/api/admin/pending-registrations', authMiddleware, adminMiddleware, asy
 
 app.post('/api/admin/pending-registrations/:id/approve', authMiddleware, adminMiddleware, async (req, res) => {
   try {
+    console.log(`[APPROVE] START regId=${req.params.id}`);
     const pool = await getPool();
     const regResult = await pool.request().input('id', sql.Int, req.params.id)
       .query("SELECT * FROM PendingRegistrations WHERE id = @id");
     const reg = regResult.recordset[0];
     if (!reg) return res.status(404).json({ error: 'Not found' });
 
-    if (!reg.facePhoto) {
-      return res.status(400).json({ error: 'Không thể duyệt: tài khoản chưa có ảnh khuôn mặt khi đăng ký.' });
+    if (!reg.facePhotoFront || !reg.facePhotoLeft || !reg.facePhotoRight) {
+      return res.status(400).json({ error: 'Không thể duyệt: tài khoản chưa có đủ 3 ảnh khuôn mặt đăng ký.' });
     }
-    
+    if (!reg.facePhoto) {
+      return res.status(400).json({ error: 'Không thể duyệt: tài khoản chưa có ảnh cá nhân (đại diện).' });
+    }
+
+    // Helper to build/store FaceData embeddings for a given userId
+    const storeFaceData = async (targetUserId) => {
+      const faceEntries = [
+        { photoUri: reg.facePhotoFront, label: 'front', allowTurnedFace: false },
+        { photoUri: reg.facePhotoLeft,  label: 'left',  allowTurnedFace: true  },
+        { photoUri: reg.facePhotoRight, label: 'right', allowTurnedFace: true  },
+      ];
+      let stored = 0;
+      for (const { photoUri, label, allowTurnedFace } of faceEntries) {
+        const computed = await computeEmbeddingFromPhoto(photoUri, uploadDir, { allowTurnedFace });
+        if (computed?.embedding?.length) {
+          const embeddingBuf = serializeEmbedding(computed.embedding, computed.model);
+          await pool.request()
+            .input('userId',         sql.Int,                targetUserId)
+            .input('photoUri',       sql.NVarChar(500),      photoUri)
+            .input('faceEmbedding',  sql.VarBinary(sql.MAX), embeddingBuf)
+            .input('embeddingLabel', sql.NVarChar(20),       label)
+            .query(`INSERT INTO FaceData (userId, photoUri, faceEmbedding, embeddingLabel) VALUES (@userId, @photoUri, @faceEmbedding, @embeddingLabel)`);
+          stored++;
+        } else {
+          await pool.request()
+            .input('userId',         sql.Int,           targetUserId)
+            .input('photoUri',       sql.NVarChar(500), photoUri)
+            .input('embeddingLabel', sql.NVarChar(20),  label)
+            .query(`INSERT INTO FaceData (userId, photoUri, embeddingLabel) VALUES (@userId, @photoUri, @embeddingLabel)`);
+          console.warn(`[APPROVE] Embedding failed userId=${targetUserId} label=${label}`);
+        }
+      }
+      return stored;
+    };
+
+    // ── REACTIVATION: Restore a previously deleted account ───────────────────
+    if (reg.reactivateUserId) {
+      console.log(`[APPROVE] Reactivation path userId=${reg.reactivateUserId}`);
+      const targetUser = await pool.request()
+        .input('uid', sql.Int, reg.reactivateUserId)
+        .query('SELECT id, role FROM Users WHERE id = @uid AND isDeleted = 1');
+
+      if (targetUser.recordset.length > 0) {
+        // Hard-delete old biometric data (will be replaced with new photos)
+        await pool.request().input('uid', sql.Int, reg.reactivateUserId)
+          .query('DELETE FROM FaceData WHERE userId = @uid');
+
+        // Restore the user record with updated personal info
+        await pool.request()
+          .input('uid',    sql.Int,           reg.reactivateUserId)
+          .input('name',   sql.NVarChar(200), reg.fullName)
+          .input('email',  sql.NVarChar(200), reg.email ? normalizeEmail(reg.email) : null)
+          .input('hash',   sql.NVarChar(500), reg.passwordHash)
+          .input('front',  sql.NVarChar(500), reg.idCardFrontImage)
+          .input('back',   sql.NVarChar(500), reg.idCardBackImage)
+          .input('avatar', sql.NVarChar(500), reg.facePhoto || null)
+          .query(`
+            UPDATE Users SET
+              fullName         = @name,
+              email            = @email,
+              passwordHash     = @hash,
+              idCardFrontImage = @front,
+              idCardBackImage  = @back,
+              avatar           = @avatar,
+              isDeleted        = 0,
+              deletedAt        = NULL,
+              isActive         = 1,
+              status           = 'approved',
+              updatedAt        = SYSDATETIME()
+            WHERE id = @uid AND isDeleted = 1
+          `);
+
+        const stored = await storeFaceData(reg.reactivateUserId);
+        console.log(`[REACTIVATE] userId=${reg.reactivateUserId} embeddingsStored=${stored}/3`);
+
+        await pool.request().input('id', sql.Int, req.params.id).input('adminId', sql.Int, req.user.id)
+          .query(`UPDATE PendingRegistrations SET status = 'approved', reviewedBy = @adminId, reviewedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id = @id`);
+
+        console.log(`[APPROVE] DONE (reactivation) regId=${req.params.id}`);
+        return res.json({ message: 'Khôi phục tài khoản thành công' });
+      }
+      // Target user no longer in deleted state — fall through to normal new-user flow
+    }
+
+    // Safety net: reactivateUserId wasn't recorded (e.g., registered before soft-delete migration),
+    // but a soft-deleted user with the same credentials exists — treat as reactivation.
+    {
+      const softDelFallback = await pool.request()
+        .input('phone', sql.NVarChar, reg.phone)
+        .input('idCard', sql.NVarChar, reg.idCard)
+        .query('SELECT TOP 1 id FROM Users WHERE (phone = @phone OR idCard = @idCard) AND isDeleted = 1');
+      const fallbackId = softDelFallback.recordset[0]?.id ?? null;
+      if (fallbackId) {
+        await pool.request().input('uid', sql.Int, fallbackId)
+          .query('DELETE FROM FaceData WHERE userId = @uid');
+        await pool.request()
+          .input('uid',    sql.Int,           fallbackId)
+          .input('name',   sql.NVarChar(200), reg.fullName)
+          .input('email',  sql.NVarChar(200), reg.email ? normalizeEmail(reg.email) : null)
+          .input('hash',   sql.NVarChar(500), reg.passwordHash)
+          .input('front',  sql.NVarChar(500), reg.idCardFrontImage)
+          .input('back',   sql.NVarChar(500), reg.idCardBackImage)
+          .input('avatar', sql.NVarChar(500), reg.facePhoto || null)
+          .query(`
+            UPDATE Users SET
+              fullName         = @name,
+              email            = @email,
+              passwordHash     = @hash,
+              idCardFrontImage = @front,
+              idCardBackImage  = @back,
+              avatar           = @avatar,
+              isDeleted        = 0,
+              deletedAt        = NULL,
+              isActive         = 1,
+              status           = 'approved',
+              updatedAt        = SYSDATETIME()
+            WHERE id = @uid AND isDeleted = 1
+          `);
+        const stored = await storeFaceData(fallbackId);
+        console.log(`[REACTIVATE_FALLBACK] userId=${fallbackId} embeddingsStored=${stored}/3`);
+        await pool.request().input('id', sql.Int, req.params.id).input('adminId', sql.Int, req.user.id)
+          .query(`UPDATE PendingRegistrations SET status = 'approved', reviewedBy = @adminId, reviewedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id = @id`);
+        console.log(`[APPROVE] DONE (reactivation fallback) regId=${req.params.id}`);
+        return res.json({ message: 'Khôi phục tài khoản thành công' });
+      }
+    }
+
+    // ── NEW USER: Standard duplicate checks (exclude deleted accounts) ────────
     const checkUserResult = await pool.request()
       .input('idCard', sql.NVarChar, reg.idCard)
-      .query('SELECT id FROM Users WHERE idCard = @idCard');
-    
+      .query('SELECT id FROM Users WHERE idCard = @idCard AND isDeleted = 0');
     if (checkUserResult.recordset.length > 0) {
       await pool.request().input('id', sql.Int, req.params.id).input('adminId', sql.Int, req.user.id)
         .query(`UPDATE PendingRegistrations SET status = 'rejected', rejectionReason = 'CCCD đã được đăng ký', reviewedBy = @adminId, reviewedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id = @id`);
       return res.status(400).json({ error: 'Số CCCD đã được đăng ký trước đó' });
     }
-    
-    const codeResult = await pool.request().query("SELECT COUNT(*) as cnt FROM Users");
-    const count = codeResult.recordset[0].cnt;
-    const userCode = `NV${String(count + 1).padStart(3, '0')}`;
-    
-    const userResult = await pool.request()
-      .input('code', sql.NVarChar, userCode)
-      .input('name', sql.NVarChar, reg.fullName)
+
+    const checkPhoneResult = await pool.request()
       .input('phone', sql.NVarChar, reg.phone)
-      .input('email', sql.NVarChar, reg.email ? normalizeEmail(reg.email) : null)
-      .input('hash', sql.NVarChar, reg.passwordHash)
-      .input('idCard', sql.NVarChar, reg.idCard)
-      .input('front', sql.NVarChar, reg.idCardFrontImage)
-      .input('back', sql.NVarChar, reg.idCardBackImage)
-      .query(`INSERT INTO Users (userCode, fullName, phone, email, passwordHash, idCard, idCardFrontImage, idCardBackImage, role, title, status)
-              OUTPUT INSERTED.id
-              VALUES (@code, @name, @phone, @email, @hash, @idCard, @front, @back, 'employee', N'Nhân viên bảo vệ', 'approved')`);
-    
-    const newUserId = userResult.recordset[0].id;
-    
-    if (reg.facePhoto) {
-      const computed = await computeEmbeddingFromPhoto(reg.facePhoto, uploadDir);
-      const embeddingBuf = computed?.embedding?.length
-        ? serializeEmbedding(computed.embedding, computed.model)
-        : null;
-      if (embeddingBuf) {
-        await pool.request()
-          .input('userId', sql.Int, newUserId)
-          .input('photoUri', sql.NVarChar, reg.facePhoto)
-          .input('faceEmbedding', sql.VarBinary(sql.MAX), embeddingBuf)
-          .query(`INSERT INTO FaceData (userId, photoUri, faceEmbedding) VALUES (@userId, @photoUri, @faceEmbedding)`);
-      } else {
-        await pool.request()
-          .input('userId', sql.Int, newUserId)
-          .input('photoUri', sql.NVarChar, reg.facePhoto)
-          .query(`INSERT INTO FaceData (userId, photoUri) VALUES (@userId, @photoUri)`);
-      }
+      .query('SELECT id FROM Users WHERE phone = @phone AND isDeleted = 0');
+    if (checkPhoneResult.recordset.length > 0) {
+      await pool.request().input('id', sql.Int, req.params.id).input('adminId', sql.Int, req.user.id)
+        .query(`UPDATE PendingRegistrations SET status = 'rejected', rejectionReason = 'Số điện thoại đã được đăng ký', reviewedBy = @adminId, reviewedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id = @id`);
+      return res.status(400).json({ error: 'Số điện thoại đã được đăng ký trước đó' });
     }
-    
+
+    // ── NEW USER: use MAX of existing numeric suffix to avoid gaps causing duplicate codes
+    console.log(`[APPROVE] New user path for regId=${req.params.id}`);
+    const codeResult = await pool.request().query(`
+      SELECT ISNULL(
+        MAX(TRY_CAST(SUBSTRING(userCode, 3, LEN(userCode)) AS INT)), 0
+      ) + 1 AS nextNum
+      FROM Users
+      WHERE userCode LIKE 'NV[0-9]%'
+    `);
+    const nextNum = codeResult.recordset[0].nextNum;
+    const userCode = `NV${String(nextNum).padStart(3, '0')}`;
+    console.log(`[APPROVE] New user path userCode=${userCode}`);
+
+    const userResult = await pool.request()
+      .input('code',   sql.NVarChar, userCode)
+      .input('name',   sql.NVarChar, reg.fullName)
+      .input('phone',  sql.NVarChar, reg.phone)
+      .input('email',  sql.NVarChar, reg.email ? normalizeEmail(reg.email) : null)
+      .input('hash',   sql.NVarChar, reg.passwordHash)
+      .input('idCard', sql.NVarChar, reg.idCard)
+      .input('front',  sql.NVarChar, reg.idCardFrontImage)
+      .input('back',   sql.NVarChar, reg.idCardBackImage)
+      .input('avatar', sql.NVarChar, reg.facePhoto || null)
+      .query(`INSERT INTO Users (userCode, fullName, phone, email, passwordHash, idCard, idCardFrontImage, idCardBackImage, avatar, role, title, status, isActive)
+              OUTPUT INSERTED.id
+              VALUES (@code, @name, @phone, @email, @hash, @idCard, @front, @back, @avatar, 'employee', N'Nhân viên bảo vệ', 'approved', 1)`);
+
+    const newUserId = userResult.recordset[0].id;
+    const stored = await storeFaceData(newUserId);
+    console.log(`[APPROVE] userId=${newUserId} embeddingsStored=${stored}/3`);
+
     await pool.request().input('id', sql.Int, req.params.id).input('adminId', sql.Int, req.user.id)
       .query(`UPDATE PendingRegistrations SET status = 'approved', reviewedBy = @adminId, reviewedAt = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') WHERE id = @id`);
-    
+
+    console.log(`[APPROVE] DONE regId=${req.params.id} newUserId=${newUserId}`);
     res.json({ message: 'Duyệt tài khoản thành công' });
   } catch (e) {
     console.error(e);
@@ -2535,7 +3167,7 @@ app.post('/api/admin/payroll/generate', authMiddleware, adminMiddleware, async (
     const startDate = `${my.year}-${String(my.month).padStart(2, '0')}-01`;
     const endDate = `${nextMonth.year}-${String(nextMonth.month).padStart(2, '0')}-01`;
 
-    const users = await pool.request().query("SELECT id, allowanceCoefficient FROM Users WHERE (role = 'employee' OR role = 'leader') AND status = 'approved' AND isActive = 1");
+    const users = await pool.request().query("SELECT id, allowanceCoefficient FROM Users WHERE (role = 'employee' OR role = 'leader') AND status = 'approved' AND isActive = 1 AND isDeleted = 0");
     console.log('[PAYROLL] Found users:', users.recordset.length);
 
     const config = await getSystemConfig();
@@ -3147,7 +3779,7 @@ app.post('/api/admin/inventory/:id/return', authMiddleware, adminMiddleware, asy
 app.get('/api/admin/dashboard', authMiddleware, adminMiddleware, async (req, res) => {
   try {
     const pool = await getPool();
-    const users = await pool.request().query("SELECT COUNT(*) as total FROM Users WHERE role = 'employee'");
+    const users = await pool.request().query("SELECT COUNT(*) as total FROM Users WHERE role = 'employee' AND isDeleted = 0 AND isActive = 1");
     const targets = await pool.request().query("SELECT COUNT(*) as total FROM Targets WHERE status = 'active'");
     const checkinsToday = await pool.request().query("SELECT COUNT(*) as total FROM CheckIns WHERE CAST(checkTime AS DATE) = CAST(SWITCHOFFSET(SYSDATETIMEOFFSET(), '+07:00') AS DATE)");
     const pendingReqs = await pool.request().query("SELECT COUNT(*) as total FROM PendingRegistrations WHERE status = 'pending'");
@@ -3288,6 +3920,8 @@ app.delete('/api/users/:id', authMiddleware, adminMiddleware, async (req, res) =
     if (isNaN(userId)) return res.status(400).json({ error: 'Invalid user id' });
     if (userId === req.user.id) return res.status(400).json({ error: 'Không thể xóa chính tài khoản admin đang đăng nhập' });
 
+    console.log(`[DELETE USER] START userId=${userId}`);
+
     const p = await getPool();
     const tx = new sql.Transaction(p);
     await tx.begin();
@@ -3295,30 +3929,34 @@ app.delete('/api/users/:id', authMiddleware, adminMiddleware, async (req, res) =
       const r = new sql.Request(tx);
       r.input('id', sql.Int, userId);
 
-      const userRow = await r.query('SELECT TOP 1 role, idCardFrontImage, idCardBackImage, avatar FROM Users WHERE id = @id');
-      const role = userRow.recordset[0]?.role;
-      if (role === 'admin') {
+      const userRow = await r.query('SELECT TOP 1 role, idCardFrontImage, idCardBackImage, avatar FROM Users WHERE id = @id AND isDeleted = 0');
+      const u = userRow.recordset[0];
+      if (!u) {
+        await tx.rollback();
+        return res.status(404).json({ error: 'Không tìm thấy tài khoản' });
+      }
+      if (u.role === 'admin') {
         await tx.rollback();
         return res.status(400).json({ error: 'Không thể xóa tài khoản admin' });
       }
 
+      // Collect files to delete from disk: biometric + identity images only
+      // CheckIn photos, EquipmentReport photos are kept (historical records preserved)
       const filePaths = [];
       const faceFiles = await r.query('SELECT photoUri FROM FaceData WHERE userId = @id');
       for (const row of faceFiles.recordset) if (row.photoUri) filePaths.push(row.photoUri);
-      const checkinFiles = await r.query('SELECT photoUri, originalPhotoUri, displayPhotoUri FROM CheckIns WHERE userId = @id');
-      for (const row of checkinFiles.recordset) {
-        if (row.displayPhotoUri) filePaths.push(row.displayPhotoUri);
-        if (row.originalPhotoUri) filePaths.push(row.originalPhotoUri);
-        if (row.photoUri) filePaths.push(row.photoUri);
-      }
-      const equipFiles = await r.query("IF OBJECT_ID('dbo.EquipmentReport','U') IS NOT NULL SELECT photoUri FROM EquipmentReport WHERE userId = @id ELSE SELECT CAST(NULL AS NVARCHAR(500)) AS photoUri WHERE 1=0");
-      for (const row of equipFiles.recordset) if (row.photoUri) filePaths.push(row.photoUri);
+      if (u.idCardFrontImage) filePaths.push(u.idCardFrontImage);
+      if (u.idCardBackImage) filePaths.push(u.idCardBackImage);
+      if (u.avatar) filePaths.push(u.avatar);
 
-      const u = userRow.recordset[0];
-      if (u?.idCardFrontImage) filePaths.push(u.idCardFrontImage);
-      if (u?.idCardBackImage) filePaths.push(u.idCardBackImage);
-      if (u?.avatar) filePaths.push(u.avatar);
-
+      // Hard delete: biometric data (privacy), real-time tracking, active assignments, notifications
+      console.log(`[DELETE USER] Clearing FaceData...`);
+      await r.query("IF OBJECT_ID('dbo.FaceData','U') IS NOT NULL DELETE FROM FaceData WHERE userId = @id");
+      console.log(`[DELETE USER] Clearing LocationTracking...`);
+      await r.query("IF OBJECT_ID('dbo.LocationTracking','U') IS NOT NULL DELETE FROM LocationTracking WHERE userId = @id");
+      console.log(`[DELETE USER] Clearing Notifications...`);
+      await r.query("IF OBJECT_ID('dbo.Notifications','U') IS NOT NULL DELETE FROM Notifications WHERE userId = @id");
+      console.log(`[DELETE USER] Clearing TargetAssignments...`);
       await r.query(`
         IF OBJECT_ID('dbo.TargetAssignments','U') IS NOT NULL
         BEGIN
@@ -3326,55 +3964,81 @@ app.delete('/api/users/:id', authMiddleware, adminMiddleware, async (req, res) =
           IF COL_LENGTH('dbo.TargetAssignments','assignedBy') IS NULL
             SET @sql = N'DELETE FROM TargetAssignments WHERE userId = @id';
           ELSE
-            SET @sql = N'DELETE FROM TargetAssignments WHERE userId = @id OR assignedBy = @id';
+            SET @sql = N'UPDATE TargetAssignments SET assignedBy = NULL WHERE assignedBy = @id; DELETE FROM TargetAssignments WHERE userId = @id';
           EXEC sp_executesql @sql, N'@id INT', @id = @id;
         END
       `);
-      await r.query("IF OBJECT_ID('dbo.LocationTracking','U') IS NOT NULL DELETE FROM LocationTracking WHERE userId = @id");
-      await r.query("IF OBJECT_ID('dbo.Notifications','U') IS NOT NULL DELETE FROM Notifications WHERE userId = @id");
-      await r.query("IF OBJECT_ID('dbo.Requests','U') IS NOT NULL DELETE FROM Requests WHERE userId = @id OR approvedBy = @id");
-      await r.query("IF OBJECT_ID('dbo.PendingRegistrations','U') IS NOT NULL UPDATE PendingRegistrations SET reviewedBy = NULL WHERE reviewedBy = @id");
-      await r.query("IF OBJECT_ID('dbo.Payroll','U') IS NOT NULL DELETE FROM Payroll WHERE userId = @id");
+
+      // Nullify FK references in shared records.
+      // ALL use sp_executesql so SQL Server does NOT validate column names at compile
+      // time (deferred to sp_executesql's own compile context, which only runs when
+      // COL_LENGTH check confirms the column actually exists).
+      console.log(`[DELETE USER] Nullifying PendingRegistrations.reviewedBy...`);
       await r.query(`
-        IF OBJECT_ID('dbo.EquipmentAssignments','U') IS NOT NULL
-        BEGIN
-          DECLARE @sql NVARCHAR(MAX);
-          IF COL_LENGTH('dbo.EquipmentAssignments','assignedBy') IS NULL
-            SET @sql = N'DELETE FROM EquipmentAssignments WHERE userId = @id';
-          ELSE
-            SET @sql = N'DELETE FROM EquipmentAssignments WHERE userId = @id OR assignedBy = @id';
-          EXEC sp_executesql @sql, N'@id INT', @id = @id;
-        END
+        IF OBJECT_ID('dbo.PendingRegistrations','U') IS NOT NULL AND COL_LENGTH('dbo.PendingRegistrations','reviewedBy') IS NOT NULL
+          EXEC sp_executesql N'UPDATE PendingRegistrations SET reviewedBy = NULL WHERE reviewedBy = @id', N'@id INT', @id = @id
       `);
+      // EquipmentAssignments schema: (id, equipmentId, userId, assignedAt, returnedAt, conditionOnReturn, status)
+      // No assignedBy column exists. Soft-delete keeps the Users row alive so userId FK stays valid — no action needed.
+      console.log(`[DELETE USER] EquipmentAssignments: no assignedBy col, userId FK preserved by soft-delete.`);
+      console.log(`[DELETE USER] Nullifying EquipmentReport.reviewedBy...`);
       await r.query(`
-        IF OBJECT_ID('dbo.EquipmentReport','U') IS NOT NULL
-        BEGIN
-          DECLARE @sql NVARCHAR(MAX);
-          IF COL_LENGTH('dbo.EquipmentReport','reviewedBy') IS NULL
-            SET @sql = N'DELETE FROM EquipmentReport WHERE userId = @id';
-          ELSE
-            SET @sql = N'DELETE FROM EquipmentReport WHERE userId = @id OR reviewedBy = @id';
-          EXEC sp_executesql @sql, N'@id INT', @id = @id;
-        END
+        IF OBJECT_ID('dbo.EquipmentReport','U') IS NOT NULL AND COL_LENGTH('dbo.EquipmentReport','reviewedBy') IS NOT NULL
+          EXEC sp_executesql N'UPDATE EquipmentReport SET reviewedBy = NULL WHERE reviewedBy = @id', N'@id INT', @id = @id
       `);
       await r.query(`
-        IF OBJECT_ID('dbo.EquipmentReports','U') IS NOT NULL
-        BEGIN
-          DECLARE @sql NVARCHAR(MAX);
-          IF COL_LENGTH('dbo.EquipmentReports','handledBy') IS NULL
-            SET @sql = N'DELETE FROM EquipmentReports WHERE userId = @id';
-          ELSE
-            SET @sql = N'DELETE FROM EquipmentReports WHERE userId = @id OR handledBy = @id';
-          EXEC sp_executesql @sql, N'@id INT', @id = @id;
-        END
+        IF OBJECT_ID('dbo.EquipmentReports','U') IS NOT NULL AND COL_LENGTH('dbo.EquipmentReports','handledBy') IS NOT NULL
+          EXEC sp_executesql N'UPDATE EquipmentReports SET handledBy = NULL WHERE handledBy = @id', N'@id INT', @id = @id
       `);
-      await r.query("IF OBJECT_ID('dbo.CheckIns','U') IS NOT NULL DELETE FROM CheckIns WHERE userId = @id");
-      await r.query("IF OBJECT_ID('dbo.Shifts','U') IS NOT NULL DELETE FROM Shifts WHERE userId = @id");
-      await r.query("IF OBJECT_ID('dbo.FaceData','U') IS NOT NULL DELETE FROM FaceData WHERE userId = @id");
-      await r.query("IF OBJECT_ID('dbo.Users','U') IS NOT NULL DELETE FROM Users WHERE id = @id");
+      console.log(`[DELETE USER] Nullifying Requests.approvedBy...`);
+      await r.query(`
+        IF OBJECT_ID('dbo.Requests','U') IS NOT NULL AND COL_LENGTH('dbo.Requests','approvedBy') IS NOT NULL
+          EXEC sp_executesql N'UPDATE Requests SET approvedBy = NULL WHERE approvedBy = @id', N'@id INT', @id = @id
+      `);
+      // Task-related: preserve records, only nullify the reviewer/assigner reference
+      console.log(`[DELETE USER] Nullifying TaskAssignments.assignedById...`);
+      await r.query(`
+        IF OBJECT_ID('dbo.TaskAssignments','U') IS NOT NULL AND COL_LENGTH('dbo.TaskAssignments','assignedById') IS NOT NULL
+          EXEC sp_executesql N'UPDATE TaskAssignments SET assignedById = NULL WHERE assignedById = @id', N'@id INT', @id = @id
+      `);
+      console.log(`[DELETE USER] Nullifying TaskStatusHistory.changedById...`);
+      await r.query(`
+        IF OBJECT_ID('dbo.TaskStatusHistory','U') IS NOT NULL AND COL_LENGTH('dbo.TaskStatusHistory','changedById') IS NOT NULL
+          EXEC sp_executesql N'UPDATE TaskStatusHistory SET changedById = NULL WHERE changedById = @id', N'@id INT', @id = @id
+      `);
+      // TaskExtensions.requestedById is NOT NULL — cannot nullify, must delete the rows
+      console.log(`[DELETE USER] Deleting TaskExtensions where requestedById = @id...`);
+      await r.query(`
+        IF OBJECT_ID('dbo.TaskExtensions','U') IS NOT NULL AND COL_LENGTH('dbo.TaskExtensions','requestedById') IS NOT NULL
+          EXEC sp_executesql N'DELETE FROM TaskExtensions WHERE requestedById = @id', N'@id INT', @id = @id
+      `);
+      console.log(`[DELETE USER] Nullifying EmployeeShiftAssignments.assignedBy...`);
+      await r.query(`
+        IF OBJECT_ID('dbo.EmployeeShiftAssignments','U') IS NOT NULL AND COL_LENGTH('dbo.EmployeeShiftAssignments','assignedBy') IS NOT NULL
+          EXEC sp_executesql N'UPDATE EmployeeShiftAssignments SET assignedBy = NULL WHERE assignedBy = @id', N'@id INT', @id = @id
+      `);
+
+      // Soft delete: clear PII fields, mark as deleted
+      // PRESERVED: CheckIns, Payroll, Shifts, EquipmentAssignments (userId), Requests (userId),
+      //            TaskAssignments, EquipmentReport (userId), EquipmentReports (userId)
+      console.log(`[DELETE USER] Soft-deleting user...`);
+      await r.query(`
+        UPDATE Users SET
+          isDeleted        = 1,
+          isActive         = 0,
+          status           = 'deleted',
+          deletedAt        = SYSDATETIME(),
+          avatar           = NULL,
+          idCardFrontImage = NULL,
+          idCardBackImage  = NULL,
+          updatedAt        = SYSDATETIME()
+        WHERE id = @id
+      `);
 
       await tx.commit();
+      console.log(`[DELETE USER] DONE userId=${userId}`);
 
+      // Delete files after successful commit
       const safeRel = (s) => {
         if (!s || typeof s !== 'string') return null;
         const trimmed = s.trim();
@@ -3385,9 +4049,7 @@ app.delete('/api/users/:id', authMiddleware, adminMiddleware, async (req, res) =
       for (const rel of filePaths) {
         const abs = safeRel(rel);
         if (!abs) continue;
-        try {
-          if (fs.existsSync(abs)) fs.unlinkSync(abs);
-        } catch {}
+        try { if (fs.existsSync(abs)) fs.unlinkSync(abs); } catch {}
       }
 
       res.json({ message: 'Xóa tài khoản thành công' });
@@ -4222,7 +4884,7 @@ app.get('/api/my-shift-assignments/:monthYear', authMiddleware, async (req, res)
           return `${h}:${m}:${s}`;
         }
         return String(timeVal || '');
-      }
+      } 
       assignment.startTime = formatTimeField(assignment.startTime);
       assignment.endTime = formatTimeField(assignment.endTime);
     }
@@ -4519,6 +5181,786 @@ app.post('/api/requests', authMiddleware, async (req, res) => {
     res.status(500).json({ error: e.message });
   }
 });
+
+// ===================== TASK MANAGEMENT v2 =====================
+
+async function logTaskEvent(pool, taskId, fromStatus, toStatus, note, userId) {
+  try {
+    await pool.request()
+      .input('taskId', sql.Int, taskId)
+      .input('fromStatus', sql.NVarChar, fromStatus || null)
+      .input('toStatus', sql.NVarChar, toStatus || null)
+      .input('note', sql.NVarChar, note || null)
+      .input('changedById', sql.Int, userId || null)
+      .query(`INSERT INTO TaskStatusHistory (taskId, fromStatus, toStatus, note, changedById) VALUES (@taskId, @fromStatus, @toStatus, @note, @changedById)`);
+  } catch(e) { console.error('[TASK LOG]', e.message); }
+}
+
+async function sendTaskNotification(pool, userId, title, message, taskId) {
+  try {
+    await pool.request()
+      .input('userId', sql.Int, userId)
+      .input('title', sql.NVarChar, String(title).substring(0, 200))
+      .input('message', sql.NVarChar, String(message).substring(0, 500))
+      .query(`
+        IF OBJECT_ID('dbo.Notifications','U') IS NOT NULL
+        INSERT INTO Notifications (userId, title, message, type, isRead) VALUES (@userId, @title, @message, 'task', 0)
+      `);
+  } catch(e) { /* best-effort */ }
+}
+
+async function updateParentProgress(pool, childTaskId) {
+  try {
+    const row = await pool.request().input('id', sql.Int, childTaskId)
+      .query(`SELECT parentTaskId FROM Tasks WHERE id=@id`);
+    const parentId = row.recordset[0]?.parentTaskId;
+    if (!parentId) return;
+    const stats = await pool.request().input('pid', sql.Int, parentId).query(`
+      SELECT COUNT(*) AS total, SUM(CASE WHEN status='COMPLETED' THEN 1 ELSE 0 END) AS done
+      FROM Tasks WHERE parentTaskId=@pid AND status!='CANCELLED'
+    `);
+    const { total, done } = stats.recordset[0];
+    const progress = total > 0 ? Math.round((done / total) * 100) : 0;
+    const newStatus = done === total && total > 0 ? 'COMPLETED' : progress > 0 ? 'IN_PROGRESS' : 'NOT_STARTED';
+    await pool.request()
+      .input('pid', sql.Int, parentId).input('progress', sql.Int, progress).input('status', sql.NVarChar, newStatus)
+      .query(`UPDATE Tasks SET progress=@progress, status=@status, completedAt=CASE WHEN @status='COMPLETED' THEN SYSDATETIME() ELSE completedAt END, updatedAt=SYSDATETIME() WHERE id=@pid`);
+    await updateParentProgress(pool, parentId);
+  } catch(e) { console.error('[PROGRESS]', e.message); }
+}
+
+async function logTaskStatus(pool, assignmentId, status, note, userId) {
+  try {
+    await pool.request()
+      .input('assignmentId', sql.Int, assignmentId)
+      .input('status', sql.NVarChar, status)
+      .input('note', sql.NVarChar, note || null)
+      .input('changedById', sql.Int, userId || null)
+      .query(`INSERT INTO TaskStatusHistory (assignmentId, status, note, changedById) VALUES (@assignmentId, @status, @note, @changedById)`);
+  } catch(e) { /* ignore */ }
+}
+
+// ===== EMPLOYEE TASK APIs (new direct-assignment model) =====
+
+app.get('/api/tasks/my-tasks', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const r = await pool.request().input('userId', sql.Int, req.user.id).query(`
+      SELECT t.id, t.title, t.description, t.priority, t.status, t.progress,
+        t.deadline, t.scheduledDate, t.startTime, t.endTime, t.sla,
+        t.locationNote, t.requiresPhoto, t.requiresGPS,
+        t.viewedAt, t.startedAt, t.completedAt, t.parentTaskId,
+        creator.fullName AS assignedByName,
+        parent.title AS parentTitle
+      FROM Tasks t
+      LEFT JOIN Users creator ON t.createdById=creator.id
+      LEFT JOIN Tasks parent ON t.parentTaskId=parent.id
+      WHERE t.assignedTo=@userId AND t.status NOT IN ('CANCELLED')
+      ORDER BY CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END, t.deadline ASC
+    `);
+    res.json(r.recordset);
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/tasks/checkout-pending', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const today = new Date().toISOString().slice(0, 10);
+    const r = await pool.request().input('userId', sql.Int, req.user.id).input('date', sql.Date, today).query(`
+      SELECT ta.id, ta.status, ta.deadline, t.title, t.priority
+      FROM TaskAssignments ta JOIN Tasks t ON ta.taskId=t.id
+      WHERE ta.userId=@userId AND ta.assignedDate=@date AND ta.status NOT IN ('completed','incomplete')
+      ORDER BY ta.deadline ASC
+    `);
+    res.json(r.recordset);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/tasks/:id', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const taskId = parseInt(req.params.id);
+    const userId = req.user.id;
+    const taskRes = await pool.request().input('id', sql.Int, taskId).query(`
+      SELECT t.*, owner.fullName AS ownerName, assigned.fullName AS assignedToName,
+        creator.fullName AS createdByName, parent.title AS parentTitle
+      FROM Tasks t
+      LEFT JOIN Users owner ON t.ownerId=owner.id
+      LEFT JOIN Users assigned ON t.assignedTo=assigned.id
+      LEFT JOIN Users creator ON t.createdById=creator.id
+      LEFT JOIN Tasks parent ON t.parentTaskId=parent.id
+      WHERE t.id=@id
+    `);
+    if (!taskRes.recordset[0]) return res.status(404).json({ error: 'Không tìm thấy' });
+    const task = taskRes.recordset[0];
+    if (req.user.role !== 'admin' && task.assignedTo !== userId && task.ownerId !== userId && task.createdById !== userId)
+      return res.status(403).json({ error: 'Không có quyền' });
+    if (task.assignedTo === userId && !task.viewedAt) {
+      await pool.request().input('id', sql.Int, taskId)
+        .query(`UPDATE Tasks SET viewedAt=SYSDATETIME() WHERE id=@id AND viewedAt IS NULL`);
+      task.viewedAt = new Date().toISOString();
+    }
+    const [childRes, histRes, extRes] = await Promise.all([
+      pool.request().input('pid', sql.Int, taskId).query(`
+        SELECT t.id, t.title, t.status, t.priority, t.progress, t.deadline, t.completedAt,
+          assigned.fullName AS assignedToName
+        FROM Tasks t LEFT JOIN Users assigned ON t.assignedTo=assigned.id
+        WHERE t.parentTaskId=@pid AND t.status!='CANCELLED' ORDER BY t.createdAt
+      `),
+      pool.request().input('tid', sql.Int, taskId).query(`
+        SELECT tsh.id, tsh.fromStatus, tsh.toStatus, tsh.status, tsh.note, tsh.changedAt, u.fullName AS changedByName
+        FROM TaskStatusHistory tsh LEFT JOIN Users u ON tsh.changedById=u.id
+        WHERE tsh.taskId=@tid ORDER BY tsh.changedAt ASC
+      `),
+      pool.request().input('tid', sql.Int, taskId).query(`
+        SELECT te.id, te.reason, te.newDeadline, te.status, te.createdAt,
+          u.fullName AS requestedByName, rev.fullName AS reviewedByName
+        FROM TaskExtensions te
+        LEFT JOIN Users u ON te.requestedById=u.id LEFT JOIN Users rev ON te.reviewedById=rev.id
+        WHERE te.taskId=@tid ORDER BY te.createdAt DESC
+      `),
+    ]);
+    res.json({ ...task, children: childRes.recordset, history: histRes.recordset, extensions: extRes.recordset });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/tasks/:id/view', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    await pool.request().input('id', sql.Int, parseInt(req.params.id)).input('userId', sql.Int, req.user.id)
+      .query(`UPDATE Tasks SET viewedAt=COALESCE(viewedAt,SYSDATETIME()), updatedAt=SYSDATETIME() WHERE id=@id AND assignedTo=@userId`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/tasks/:id/start', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const taskId = parseInt(req.params.id);
+    const row = await pool.request().input('id', sql.Int, taskId)
+      .query(`SELECT status, assignedTo, ownerId FROM Tasks WHERE id=@id`);
+    if (!row.recordset[0]) return res.status(404).json({ error: 'Không tìm thấy' });
+    const { status, assignedTo, ownerId } = row.recordset[0];
+    if (assignedTo !== req.user.id && ownerId !== req.user.id && req.user.role !== 'admin') return res.status(403).json({ error: 'Không có quyền' });
+    if (!['NOT_STARTED','PAUSED','NEW','EXTENDED'].includes(status)) return res.status(400).json({ error: `Không thể bắt đầu từ trạng thái ${status}` });
+    await pool.request().input('id', sql.Int, taskId)
+      .query(`UPDATE Tasks SET status='IN_PROGRESS', startedAt=COALESCE(startedAt,SYSDATETIME()), viewedAt=COALESCE(viewedAt,SYSDATETIME()), updatedAt=SYSDATETIME() WHERE id=@id`);
+    await logTaskEvent(pool, taskId, status, 'IN_PROGRESS', null, req.user.id);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/tasks/:id/pause', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const taskId = parseInt(req.params.id);
+    const { note } = req.body || {};
+    const row = await pool.request().input('id', sql.Int, taskId)
+      .query(`SELECT status, assignedTo, ownerId FROM Tasks WHERE id=@id`);
+    if (!row.recordset[0]) return res.status(404).json({ error: 'Không tìm thấy' });
+    const { status, assignedTo, ownerId } = row.recordset[0];
+    if (assignedTo !== req.user.id && ownerId !== req.user.id && req.user.role !== 'admin') return res.status(403).json({ error: 'Không có quyền' });
+    if (status !== 'IN_PROGRESS') return res.status(400).json({ error: 'Chỉ tạm dừng khi đang thực hiện' });
+    await pool.request().input('id', sql.Int, taskId)
+      .query(`UPDATE Tasks SET status='PAUSED', updatedAt=SYSDATETIME() WHERE id=@id`);
+    await logTaskEvent(pool, taskId, 'IN_PROGRESS', 'PAUSED', note || null, req.user.id);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/tasks/:id/complete', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const taskId = parseInt(req.params.id);
+    const { note, completionPhotoUri } = req.body || {};
+    const row = await pool.request().input('id', sql.Int, taskId)
+      .query(`SELECT status, assignedTo, ownerId, requiresPhoto, parentTaskId, createdById, title FROM Tasks WHERE id=@id`);
+    if (!row.recordset[0]) return res.status(404).json({ error: 'Không tìm thấy' });
+    const t = row.recordset[0];
+    if (t.assignedTo !== req.user.id && t.ownerId !== req.user.id && req.user.role !== 'admin') return res.status(403).json({ error: 'Không có quyền' });
+    if (['COMPLETED','CANCELLED'].includes(t.status)) return res.status(400).json({ error: `Không thể hoàn thành từ ${t.status}` });
+    if (t.requiresPhoto && !completionPhotoUri) return res.status(400).json({ error: 'Cần ảnh minh chứng hoàn thành' });
+    const childCheck = await pool.request().input('id', sql.Int, taskId)
+      .query(`SELECT COUNT(*) AS cnt FROM Tasks WHERE parentTaskId=@id AND status NOT IN ('COMPLETED','CANCELLED')`);
+    if (childCheck.recordset[0].cnt > 0) return res.status(400).json({ error: 'Còn công việc con chưa hoàn thành' });
+    const r2 = pool.request().input('id', sql.Int, taskId);
+    if (completionPhotoUri) r2.input('photo', sql.NVarChar, completionPhotoUri);
+    await r2.query(`UPDATE Tasks SET status='COMPLETED', completedAt=SYSDATETIME(), progress=100${completionPhotoUri ? ', completionPhotoUri=@photo' : ''}, updatedAt=SYSDATETIME() WHERE id=@id`);
+    await logTaskEvent(pool, taskId, t.status, 'COMPLETED', note || null, req.user.id);
+    if (t.parentTaskId) {
+      await updateParentProgress(pool, taskId);
+      const pRow = await pool.request().input('pid', sql.Int, t.parentTaskId).query(`SELECT ownerId FROM Tasks WHERE id=@pid`);
+      const lo = pRow.recordset[0]?.ownerId;
+      if (lo && lo !== req.user.id) await sendTaskNotification(pool, lo, 'Nhân viên hoàn thành', `"${t.title}" đã hoàn thành`, taskId);
+    } else if (t.createdById && t.createdById !== req.user.id) {
+      await sendTaskNotification(pool, t.createdById, 'Công việc hoàn thành', `Leader hoàn thành "${t.title}"`, taskId);
+    }
+    res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/tasks/:id/cancel', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const taskId = parseInt(req.params.id);
+    const { note } = req.body || {};
+    const row = await pool.request().input('id', sql.Int, taskId).query(`SELECT status, createdById, ownerId FROM Tasks WHERE id=@id`);
+    if (!row.recordset[0]) return res.status(404).json({ error: 'Không tìm thấy' });
+    if (req.user.role !== 'admin' && row.recordset[0].createdById !== req.user.id && row.recordset[0].ownerId !== req.user.id) return res.status(403).json({ error: 'Không có quyền' });
+    await pool.request().input('id', sql.Int, taskId).query(`UPDATE Tasks SET status='CANCELLED', isActive=0, updatedAt=SYSDATETIME() WHERE id=@id`);
+    await pool.request().input('pid', sql.Int, taskId).query(`UPDATE Tasks SET status='CANCELLED', isActive=0, updatedAt=SYSDATETIME() WHERE parentTaskId=@pid AND status NOT IN ('COMPLETED','CANCELLED')`);
+    await logTaskEvent(pool, taskId, row.recordset[0].status, 'CANCELLED', note || null, req.user.id);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/tasks/:id/extend-request', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const taskId = parseInt(req.params.id);
+    const { reason, newDeadline } = req.body || {};
+    if (!reason || !newDeadline) return res.status(400).json({ error: 'Thiếu lý do hoặc hạn mới' });
+    const nd = new Date(newDeadline);
+    if (isNaN(nd.getTime())) return res.status(400).json({ error: 'Hạn mới không hợp lệ' });
+    const row = await pool.request().input('id', sql.Int, taskId).query(`SELECT assignedTo, ownerId FROM Tasks WHERE id=@id`);
+    if (!row.recordset[0]) return res.status(404).json({ error: 'Không tìm thấy' });
+    const { assignedTo, ownerId } = row.recordset[0];
+    if (assignedTo !== req.user.id && ownerId !== req.user.id) return res.status(403).json({ error: 'Không có quyền' });
+    await pool.request().input('tid', sql.Int, taskId).input('rid', sql.Int, req.user.id)
+      .input('reason', sql.NVarChar, reason).input('nd', sql.DateTime2, nd)
+      .query(`INSERT INTO TaskExtensions (taskId, requestedById, reason, newDeadline, status) VALUES (@tid, @rid, @reason, @nd, 'pending')`);
+    await pool.request().input('id', sql.Int, taskId).query(`UPDATE Tasks SET status=CASE WHEN status NOT IN ('COMPLETED','CANCELLED') THEN 'WAITING' ELSE status END, updatedAt=SYSDATETIME() WHERE id=@id`);
+    await logTaskEvent(pool, taskId, null, 'WAITING', `Xin gia hạn: ${reason}`, req.user.id);
+    if (ownerId && ownerId !== req.user.id) {
+      await sendTaskNotification(pool, ownerId, 'Yêu cầu gia hạn', `${req.user.userCode || 'Nhân viên'} xin gia hạn đến ${nd.toLocaleDateString('vi-VN')}`, taskId);
+    }
+    res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/tasks/checkout-submit', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { updates } = req.body || {};
+    if (!Array.isArray(updates)) return res.status(400).json({ error: 'Thiếu updates' });
+    for (const u of updates) {
+      const { id, status, note, newDeadline } = u;
+      if (!id || !status) continue;
+      if (!['completed','incomplete','extended'].includes(status)) continue;
+      if (status === 'extended' && newDeadline) {
+        const nd = new Date(newDeadline);
+        if (!isNaN(nd.getTime())) {
+          await pool.request().input('id', sql.Int, id).input('userId', sql.Int, req.user.id).input('dl', sql.DateTime2, nd)
+            .query(`UPDATE TaskAssignments SET deadline=@dl, status='pending', updatedAt=SYSDATETIME() WHERE id=@id AND userId=@userId`);
+          await pool.request().input('aId', sql.Int, id).input('rid', sql.Int, req.user.id).input('reason', sql.NVarChar, note || 'Gia hạn tại checkout').input('nd', sql.DateTime2, nd)
+            .query(`INSERT INTO TaskExtensions (assignmentId, requestedById, reason, newDeadline, status) VALUES (@aId, @rid, @reason, @nd, 'approved')`);
+          await logTaskStatus(pool, id, 'extended', note || null, req.user.id);
+        }
+      } else {
+        const col = status === 'completed' ? ', completedAt=SYSDATETIME()' : '';
+        await pool.request().input('id', sql.Int, id).input('userId', sql.Int, req.user.id).input('status', sql.NVarChar, status)
+          .query(`UPDATE TaskAssignments SET status=@status${col}, updatedAt=SYSDATETIME() WHERE id=@id AND userId=@userId`);
+        await logTaskStatus(pool, id, status, note || null, req.user.id);
+      }
+    }
+    res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+// ===== ADMIN TASK APIs =====
+
+app.get('/api/admin/tasks/stats', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const r = await pool.request().query(`
+      SELECT COUNT(*) AS total,
+        SUM(CASE WHEN status='COMPLETED' THEN 1 ELSE 0 END) AS completed,
+        SUM(CASE WHEN status='IN_PROGRESS' THEN 1 ELSE 0 END) AS inProgress,
+        SUM(CASE WHEN status IN ('NEW','NOT_STARTED') THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN status NOT IN ('COMPLETED','CANCELLED') AND deadline < SYSDATETIME() THEN 1 ELSE 0 END) AS overdue
+      FROM Tasks WHERE parentTaskId IS NULL AND status!='CANCELLED'
+    `);
+    res.json(r.recordset[0] || {});
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/admin/tasks/leader-kpi', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const date = req.query.date || new Date().toISOString().slice(0, 10);
+    const r = await pool.request().input('date', sql.Date, date).query(`
+      SELECT leader.id AS leaderId, leader.fullName AS leaderName, leader.userCode AS leaderCode,
+        leader.team AS leaderTeam,
+        COUNT(DISTINCT t.id) AS total,
+        SUM(CASE WHEN t.status='COMPLETED' THEN 1 ELSE 0 END) AS completed,
+        SUM(CASE WHEN t.status='IN_PROGRESS' THEN 1 ELSE 0 END) AS inProgress,
+        SUM(CASE WHEN t.status IN ('NEW','NOT_STARTED') THEN 1 ELSE 0 END) AS notStarted,
+        SUM(CASE WHEN t.status NOT IN ('COMPLETED','CANCELLED') AND t.deadline<SYSDATETIME() THEN 1 ELSE 0 END) AS overdue,
+        COUNT(DISTINCT emp.id) AS teamSize
+      FROM Users leader
+      LEFT JOIN Users emp ON emp.leaderId=leader.id AND emp.isDeleted=0 AND emp.isActive=1
+      LEFT JOIN Tasks t ON t.ownerId=leader.id AND t.parentTaskId IS NULL
+      WHERE leader.role='leader' AND leader.isDeleted=0 AND leader.isActive=1
+      GROUP BY leader.id, leader.fullName, leader.userCode, leader.team ORDER BY leader.fullName
+    `);
+    res.json(r.recordset);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/admin/tasks', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { status, ownerId } = req.query;
+    const r = pool.request();
+    const conds = ['t.parentTaskId IS NULL'];
+    if (status) { conds.push('t.status=@status'); r.input('status', sql.NVarChar, status); }
+    if (ownerId) { conds.push('t.ownerId=@ownerId'); r.input('ownerId', sql.Int, parseInt(ownerId)); }
+    if (req.user.role === 'leader') { conds.push('t.ownerId=@myId'); r.input('myId', sql.Int, req.user.id); }
+    const result = await r.query(`
+      SELECT t.id, t.title, t.description, t.priority, t.status, t.progress,
+        t.deadline, t.scheduledDate, t.startTime, t.endTime, t.sla, t.locationNote,
+        t.requiresPhoto, t.requiresGPS, t.completedAt, t.createdAt, t.ownerId, t.assignedTo,
+        owner.fullName AS ownerName, owner.userCode AS ownerCode, creator.fullName AS createdByName,
+        (SELECT COUNT(*) FROM Tasks c WHERE c.parentTaskId=t.id AND c.status!='CANCELLED') AS childCount,
+        (SELECT COUNT(*) FROM Tasks c WHERE c.parentTaskId=t.id AND c.status='COMPLETED') AS completedChildCount
+      FROM Tasks t
+      LEFT JOIN Users owner ON t.ownerId=owner.id
+      LEFT JOIN Users creator ON t.createdById=creator.id
+      WHERE ${conds.join(' AND ')}
+      ORDER BY CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END, t.deadline ASC, t.createdAt DESC
+    `);
+    res.json(result.recordset);
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/admin/tasks/:id', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const taskId = parseInt(req.params.id);
+    const taskRes = await pool.request().input('id', sql.Int, taskId).query(`
+      SELECT t.*, owner.fullName AS ownerName, assigned.fullName AS assignedToName, creator.fullName AS createdByName
+      FROM Tasks t LEFT JOIN Users owner ON t.ownerId=owner.id LEFT JOIN Users assigned ON t.assignedTo=assigned.id LEFT JOIN Users creator ON t.createdById=creator.id WHERE t.id=@id
+    `);
+    if (!taskRes.recordset[0]) return res.status(404).json({ error: 'Không tìm thấy' });
+    const [childRes, histRes, extRes] = await Promise.all([
+      pool.request().input('pid', sql.Int, taskId).query(`SELECT t.id, t.title, t.status, t.priority, t.progress, t.deadline, t.completedAt, assigned.fullName AS assignedToName FROM Tasks t LEFT JOIN Users assigned ON t.assignedTo=assigned.id WHERE t.parentTaskId=@pid ORDER BY t.createdAt`),
+      pool.request().input('tid', sql.Int, taskId).query(`SELECT tsh.*, u.fullName AS changedByName FROM TaskStatusHistory tsh LEFT JOIN Users u ON tsh.changedById=u.id WHERE tsh.taskId=@tid ORDER BY tsh.changedAt`),
+      pool.request().input('tid', sql.Int, taskId).query(`SELECT te.*, u.fullName AS requestedByName, rev.fullName AS reviewedByName FROM TaskExtensions te LEFT JOIN Users u ON te.requestedById=u.id LEFT JOIN Users rev ON te.reviewedById=rev.id WHERE te.taskId=@tid ORDER BY te.createdAt DESC`),
+    ]);
+    res.json({ ...taskRes.recordset[0], children: childRes.recordset, history: histRes.recordset, extensions: extRes.recordset });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/admin/tasks', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { title, description, priority, ownerId, departmentId, locationNote,
+      deadline, scheduledDate, startTime, endTime, sla, requiresPhoto, requiresGPS } = req.body || {};
+    if (!title) return res.status(400).json({ error: 'Thiếu tiêu đề công việc' });
+    const assignTo = ownerId ? parseInt(ownerId) : null;
+    if (req.user.role === 'admin' && assignTo) {
+      const chk = await pool.request().input('id', sql.Int, assignTo).query(`SELECT role FROM Users WHERE id=@id AND isDeleted=0 AND isActive=1`);
+      if (!chk.recordset[0] || chk.recordset[0].role !== 'leader') return res.status(400).json({ error: 'Admin chỉ được giao việc cho Leader' });
+    }
+    const dl = deadline ? new Date(deadline) : null;
+    const r = await pool.request()
+      .input('title', sql.NVarChar, String(title).trim())
+      .input('description', sql.NVarChar, description ? String(description).trim() : null)
+      .input('priority', sql.NVarChar, priority || 'normal')
+      .input('ownerId', sql.Int, assignTo).input('assignedTo', sql.Int, assignTo)
+      .input('createdById', sql.Int, req.user.id)
+      .input('departmentId', sql.Int, departmentId ? parseInt(departmentId) : null)
+      .input('locationNote', sql.NVarChar, locationNote ? String(locationNote).trim() : null)
+      .input('deadline', sql.DateTime2, dl && !isNaN(dl.getTime()) ? dl : null)
+      .input('scheduledDate', sql.Date, scheduledDate || null)
+      .input('startTime', sql.NVarChar, startTime || null)
+      .input('endTime', sql.NVarChar, endTime || null)
+      .input('sla', sql.NVarChar, sla ? String(sla).trim() : null)
+      .input('requiresPhoto', sql.Bit, requiresPhoto ? 1 : 0)
+      .input('requiresGPS', sql.Bit, requiresGPS ? 1 : 0)
+      .query(`INSERT INTO Tasks (title,description,priority,status,ownerId,assignedTo,createdById,departmentId,locationNote,deadline,scheduledDate,startTime,endTime,sla,requiresPhoto,requiresGPS,progress) OUTPUT INSERTED.id VALUES (@title,@description,@priority,'NEW',@ownerId,@assignedTo,@createdById,@departmentId,@locationNote,@deadline,@scheduledDate,@startTime,@endTime,@sla,@requiresPhoto,@requiresGPS,0)`);
+    const newId = r.recordset[0].id;
+    await logTaskEvent(pool, newId, null, 'NEW', 'Tạo công việc mới', req.user.id);
+    if (assignTo) await sendTaskNotification(pool, assignTo, `Công việc mới: ${String(title).trim()}`, `${req.user.userCode || 'Admin'} đã giao việc cho bạn`, newId);
+    res.json({ id: newId });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+app.put('/api/admin/tasks/:id', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { title, description, priority, locationNote, deadline, scheduledDate, startTime, endTime, sla, requiresPhoto, requiresGPS, isActive } = req.body || {};
+    const dl = deadline ? new Date(deadline) : null;
+    await pool.request()
+      .input('id', sql.Int, parseInt(req.params.id))
+      .input('title', sql.NVarChar, title ? String(title).trim() : null)
+      .input('description', sql.NVarChar, description !== undefined ? String(description || '') : null)
+      .input('priority', sql.NVarChar, priority || null)
+      .input('locationNote', sql.NVarChar, locationNote !== undefined ? String(locationNote || '') : null)
+      .input('deadline', sql.DateTime2, dl && !isNaN(dl.getTime()) ? dl : null)
+      .input('scheduledDate', sql.Date, scheduledDate || null)
+      .input('startTime', sql.NVarChar, startTime || null)
+      .input('endTime', sql.NVarChar, endTime || null)
+      .input('sla', sql.NVarChar, sla ? String(sla).trim() : null)
+      .input('requiresPhoto', sql.Bit, requiresPhoto !== undefined ? (requiresPhoto ? 1 : 0) : null)
+      .input('requiresGPS', sql.Bit, requiresGPS !== undefined ? (requiresGPS ? 1 : 0) : null)
+      .input('isActive', sql.Bit, isActive !== undefined ? (isActive ? 1 : 0) : null)
+      .query(`UPDATE Tasks SET title=COALESCE(@title,title), description=COALESCE(@description,description), priority=COALESCE(@priority,priority), locationNote=COALESCE(@locationNote,locationNote), deadline=COALESCE(@deadline,deadline), scheduledDate=COALESCE(@scheduledDate,scheduledDate), startTime=COALESCE(@startTime,startTime), endTime=COALESCE(@endTime,endTime), sla=COALESCE(@sla,sla), requiresPhoto=COALESCE(@requiresPhoto,requiresPhoto), requiresGPS=COALESCE(@requiresGPS,requiresGPS), isActive=COALESCE(@isActive,isActive), updatedAt=SYSDATETIME() WHERE id=@id`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.delete('/api/admin/tasks/:id', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const taskId = parseInt(req.params.id);
+    const prev = await pool.request().input('id', sql.Int, taskId).query(`SELECT status FROM Tasks WHERE id=@id`);
+    await pool.request().input('id', sql.Int, taskId).query(`UPDATE Tasks SET status='CANCELLED', isActive=0, updatedAt=SYSDATETIME() WHERE id=@id`);
+    await pool.request().input('pid', sql.Int, taskId).query(`UPDATE Tasks SET status='CANCELLED', isActive=0, updatedAt=SYSDATETIME() WHERE parentTaskId=@pid AND status NOT IN ('COMPLETED','CANCELLED')`);
+    await logTaskEvent(pool, taskId, prev.recordset[0]?.status, 'CANCELLED', 'Huỷ công việc', req.user.id);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ===== DEPARTMENTS =====
+
+app.get('/api/admin/departments', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const r = await pool.request().query(`SELECT d.*, u.fullName AS leaderName FROM Departments d LEFT JOIN Users u ON d.leaderId=u.id WHERE d.isActive=1 ORDER BY d.name`);
+    res.json(r.recordset);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/admin/departments', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { name, code, leaderId } = req.body || {};
+    if (!name) return res.status(400).json({ error: 'Thiếu tên bộ phận' });
+    const r = await pool.request().input('name', sql.NVarChar, String(name).trim()).input('code', sql.NVarChar, code ? String(code).trim() : null).input('leaderId', sql.Int, leaderId ? parseInt(leaderId) : null)
+      .query(`INSERT INTO Departments (name,code,leaderId) OUTPUT INSERTED.id VALUES (@name,@code,@leaderId)`);
+    res.json({ id: r.recordset[0].id });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.put('/api/admin/departments/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { name, code, leaderId, isActive } = req.body || {};
+    await pool.request()
+      .input('id', sql.Int, parseInt(req.params.id))
+      .input('name', sql.NVarChar, name ? String(name).trim() : null)
+      .input('code', sql.NVarChar, code ? String(code).trim() : null)
+      .input('leaderId', sql.Int, leaderId ? parseInt(leaderId) : null)
+      .input('isActive', sql.Bit, isActive !== undefined ? (isActive ? 1 : 0) : null)
+      .query(`UPDATE Departments SET name=COALESCE(@name,name), code=COALESCE(@code,code), leaderId=COALESCE(@leaderId,leaderId), isActive=COALESCE(@isActive,isActive) WHERE id=@id`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ===== LEGACY: old task-assignments (backward compat) =====
+
+app.get('/api/admin/task-assignments', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { date, userId } = req.query;
+    const r2 = pool.request();
+    let where = '1=1';
+    if (date) { where += ' AND ta.assignedDate=@date'; r2.input('date', sql.Date, date); }
+    if (userId) { where += ' AND ta.userId=@userId'; r2.input('userId', sql.Int, parseInt(userId)); }
+    const r = await r2.query(`SELECT ta.id, ta.taskId, ta.userId, ta.status, ta.deadline, ta.assignedDate, ta.note, ta.viewedAt, ta.startedAt, ta.completedAt, ta.createdAt, t.title, t.priority, t.estimatedMinutes, u.fullName AS userName, u2.fullName AS assignedByName FROM TaskAssignments ta JOIN Tasks t ON ta.taskId=t.id JOIN Users u ON ta.userId=u.id LEFT JOIN Users u2 ON ta.assignedById=u2.id WHERE ${where} ORDER BY ta.assignedDate DESC, ta.deadline ASC`);
+    res.json(r.recordset);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/admin/task-assignments', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { taskId, userId, assignedDate, deadline, note } = req.body || {};
+    if (!taskId || !userId || !assignedDate || !deadline) return res.status(400).json({ error: 'Thiếu thông tin' });
+    const dl = new Date(deadline);
+    if (isNaN(dl.getTime())) return res.status(400).json({ error: 'Hạn chót không hợp lệ' });
+    const r = await pool.request()
+      .input('taskId', sql.Int, parseInt(taskId)).input('userId', sql.Int, parseInt(userId))
+      .input('assignedDate', sql.Date, assignedDate).input('deadline', sql.DateTime2, dl)
+      .input('note', sql.NVarChar, note ? String(note).trim() : null).input('assignedById', sql.Int, req.user.id)
+      .query(`INSERT INTO TaskAssignments (taskId,userId,assignedDate,deadline,note,assignedById) OUTPUT INSERTED.id VALUES (@taskId,@userId,@assignedDate,@deadline,@note,@assignedById)`);
+    await logTaskStatus(pool, r.recordset[0].id, 'pending', 'Giao việc mới', req.user.id);
+    res.json({ id: r.recordset[0].id });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.put('/api/admin/task-assignments/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { deadline, note, status } = req.body || {};
+    const id = parseInt(req.params.id);
+    if (deadline) { const dl = new Date(deadline); if (!isNaN(dl.getTime())) await pool.request().input('id', sql.Int, id).input('dl', sql.DateTime2, dl).query(`UPDATE TaskAssignments SET deadline=@dl, updatedAt=SYSDATETIME() WHERE id=@id`); }
+    if (note !== undefined) await pool.request().input('id', sql.Int, id).input('note', sql.NVarChar, note ? String(note).trim() : null).query(`UPDATE TaskAssignments SET note=@note, updatedAt=SYSDATETIME() WHERE id=@id`);
+    if (status) { await pool.request().input('id', sql.Int, id).input('status', sql.NVarChar, status).query(`UPDATE TaskAssignments SET status=@status, updatedAt=SYSDATETIME() WHERE id=@id`); await logTaskStatus(pool, id, status, 'Cập nhật bởi admin', req.user.id); }
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.delete('/api/admin/task-assignments/:id', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const aId = parseInt(req.params.id);
+    await pool.request().input('id', sql.Int, aId).query(`IF OBJECT_ID('dbo.TaskExtensions','U') IS NOT NULL DELETE FROM TaskExtensions WHERE assignmentId=@id`);
+    await pool.request().input('id', sql.Int, aId).query(`IF OBJECT_ID('dbo.TaskStatusHistory','U') IS NOT NULL DELETE FROM TaskStatusHistory WHERE assignmentId=@id`);
+    await pool.request().input('id', sql.Int, aId).query(`DELETE FROM TaskAssignments WHERE id=@id`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ===== LEADER APIs (new model) =====
+
+app.get('/api/leader/my-tasks', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const r = await pool.request().input('uid', sql.Int, req.user.id).query(`
+      SELECT t.id, t.title, t.description, t.priority, t.status, t.progress,
+        t.deadline, t.scheduledDate, t.startTime, t.endTime, t.sla, t.locationNote,
+        t.requiresPhoto, t.requiresGPS, t.viewedAt, t.startedAt, t.completedAt,
+        creator.fullName AS createdByName,
+        (SELECT COUNT(*) FROM Tasks c WHERE c.parentTaskId=t.id AND c.status!='CANCELLED') AS childCount,
+        (SELECT COUNT(*) FROM Tasks c WHERE c.parentTaskId=t.id AND c.status='COMPLETED') AS completedChildCount
+      FROM Tasks t LEFT JOIN Users creator ON t.createdById=creator.id
+      WHERE t.ownerId=@uid AND t.parentTaskId IS NULL AND t.status NOT IN ('CANCELLED')
+      ORDER BY CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END, t.deadline ASC
+    `);
+    res.json(r.recordset);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/leader/team-tasks', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const r = await pool.request().input('lid', sql.Int, req.user.id).query(`
+      SELECT t.id, t.title, t.status, t.priority, t.progress, t.deadline, t.completedAt,
+        assigned.fullName AS assignedToName, assigned.userCode AS assignedToCode, parent.title AS parentTitle
+      FROM Tasks t LEFT JOIN Users assigned ON t.assignedTo=assigned.id LEFT JOIN Tasks parent ON t.parentTaskId=parent.id
+      WHERE t.ownerId=@lid AND t.parentTaskId IS NOT NULL AND t.status!='CANCELLED'
+      ORDER BY t.deadline ASC, t.createdAt DESC
+    `);
+    res.json(r.recordset);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/leader/team', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const r = await pool.request().input('lid', sql.Int, req.user.id)
+      .query(`SELECT id, fullName, userCode, phone, team FROM Users WHERE leaderId=@lid AND isDeleted=0 AND isActive=1 ORDER BY fullName`);
+    res.json(r.recordset);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/leader/team-progress', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const r = await pool.request().input('lid', sql.Int, req.user.id).query(`
+      SELECT u.id AS userId, u.fullName, u.userCode,
+        COUNT(t.id) AS total,
+        SUM(CASE WHEN t.status='COMPLETED' THEN 1 ELSE 0 END) AS completed,
+        SUM(CASE WHEN t.status='IN_PROGRESS' THEN 1 ELSE 0 END) AS inProgress,
+        SUM(CASE WHEN t.status IN ('NEW','NOT_STARTED') THEN 1 ELSE 0 END) AS notStarted,
+        SUM(CASE WHEN t.status NOT IN ('COMPLETED','CANCELLED') AND t.deadline<SYSDATETIME() THEN 1 ELSE 0 END) AS overdue
+      FROM Users u
+      LEFT JOIN Tasks t ON t.assignedTo=u.id AND t.ownerId=@lid AND t.status!='CANCELLED'
+      WHERE u.leaderId=@lid AND u.isDeleted=0 AND u.isActive=1
+      GROUP BY u.id, u.fullName, u.userCode ORDER BY u.fullName
+    `);
+    res.json(r.recordset);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/leader/tasks/:id/accept', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const taskId = parseInt(req.params.id);
+    const row = await pool.request().input('id', sql.Int, taskId).input('uid', sql.Int, req.user.id)
+      .query(`SELECT status FROM Tasks WHERE id=@id AND ownerId=@uid`);
+    if (!row.recordset[0]) return res.status(404).json({ error: 'Không tìm thấy' });
+    if (row.recordset[0].status !== 'NEW') return res.status(400).json({ error: 'Chỉ nhận nhiệm vụ ở trạng thái NEW' });
+    await pool.request().input('id', sql.Int, taskId)
+      .query(`UPDATE Tasks SET status='NOT_STARTED', viewedAt=COALESCE(viewedAt,SYSDATETIME()), updatedAt=SYSDATETIME() WHERE id=@id`);
+    await logTaskEvent(pool, taskId, 'NEW', 'NOT_STARTED', 'Leader nhận nhiệm vụ', req.user.id);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/leader/tasks/:id/subtasks', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const parentId = parseInt(req.params.id);
+    const { title, description, priority, assignedTo, deadline, locationNote, requiresPhoto, requiresGPS } = req.body || {};
+    if (!title) return res.status(400).json({ error: 'Thiếu tiêu đề' });
+    const parentRow = await pool.request().input('id', sql.Int, parentId).input('lid', sql.Int, req.user.id)
+      .query(`SELECT id, title FROM Tasks WHERE id=@id AND ownerId=@lid`);
+    if (!parentRow.recordset[0]) return res.status(403).json({ error: 'Không có quyền tạo công việc con' });
+    let assignToId = assignedTo ? parseInt(assignedTo) : req.user.id;
+    if (assignToId !== req.user.id) {
+      const empChk = await pool.request().input('uid', sql.Int, assignToId).input('lid', sql.Int, req.user.id)
+        .query(`SELECT id FROM Users WHERE id=@uid AND leaderId=@lid AND isDeleted=0`);
+      if (!empChk.recordset[0]) return res.status(403).json({ error: 'Nhân viên không thuộc đội của bạn' });
+    }
+    const dl = deadline ? new Date(deadline) : null;
+    const r = await pool.request()
+      .input('parentId', sql.Int, parentId).input('title', sql.NVarChar, String(title).trim())
+      .input('description', sql.NVarChar, description ? String(description).trim() : null)
+      .input('priority', sql.NVarChar, priority || 'normal')
+      .input('ownerId', sql.Int, req.user.id).input('assignedTo', sql.Int, assignToId)
+      .input('createdById', sql.Int, req.user.id)
+      .input('locationNote', sql.NVarChar, locationNote ? String(locationNote).trim() : null)
+      .input('deadline', sql.DateTime2, dl && !isNaN(dl.getTime()) ? dl : null)
+      .input('requiresPhoto', sql.Bit, requiresPhoto ? 1 : 0).input('requiresGPS', sql.Bit, requiresGPS ? 1 : 0)
+      .query(`INSERT INTO Tasks (parentTaskId,title,description,priority,status,ownerId,assignedTo,createdById,locationNote,deadline,requiresPhoto,requiresGPS,progress) OUTPUT INSERTED.id VALUES (@parentId,@title,@description,@priority,'NOT_STARTED',@ownerId,@assignedTo,@createdById,@locationNote,@deadline,@requiresPhoto,@requiresGPS,0)`);
+    const newId = r.recordset[0].id;
+    await logTaskEvent(pool, newId, null, 'NOT_STARTED', `Sub-task từ "${parentRow.recordset[0].title}"`, req.user.id);
+    await pool.request().input('pid', sql.Int, parentId).query(`UPDATE Tasks SET status=CASE WHEN status='NOT_STARTED' THEN 'IN_PROGRESS' ELSE status END, updatedAt=SYSDATETIME() WHERE id=@pid`);
+    if (assignToId !== req.user.id) await sendTaskNotification(pool, assignToId, `Công việc mới: ${String(title).trim()}`, `${req.user.userCode || 'Trưởng nhóm'} đã giao việc cho bạn`, newId);
+    res.json({ id: newId });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/leader/extensions/pending', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const r = await pool.request().input('lid', sql.Int, req.user.id).query(`
+      SELECT te.id, te.taskId, te.reason, te.newDeadline, te.status, te.createdAt,
+        t.deadline AS currentDeadline, t.status AS taskStatus, t.title AS taskTitle, t.priority,
+        u.fullName AS requestedByName
+      FROM TaskExtensions te JOIN Tasks t ON te.taskId=t.id JOIN Users u ON te.requestedById=u.id
+      WHERE te.status='pending' AND t.ownerId=@lid ORDER BY te.createdAt DESC
+    `);
+    res.json(r.recordset);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.put('/api/leader/extensions/:id/review', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const extId = parseInt(req.params.id);
+    const { action } = req.body || {};
+    if (!['approve','reject'].includes(action)) return res.status(400).json({ error: 'action phải là approve hoặc reject' });
+    const extRes = await pool.request().input('id', sql.Int, extId)
+      .query(`SELECT te.*, t.ownerId FROM TaskExtensions te JOIN Tasks t ON te.taskId=t.id WHERE te.id=@id AND te.status='pending'`);
+    if (!extRes.recordset[0]) return res.status(404).json({ error: 'Không tìm thấy' });
+    const ext = extRes.recordset[0];
+    if (ext.ownerId !== req.user.id && req.user.role !== 'admin') return res.status(403).json({ error: 'Không có quyền' });
+    const newStatus = action === 'approve' ? 'approved' : 'rejected';
+    await pool.request().input('id', sql.Int, extId).input('status', sql.NVarChar, newStatus).input('rid', sql.Int, req.user.id)
+      .query(`UPDATE TaskExtensions SET status=@status, reviewedById=@rid, reviewedAt=SYSDATETIME() WHERE id=@id`);
+    if (action === 'approve') {
+      const nd = new Date(ext.newDeadline);
+      await pool.request().input('tid', sql.Int, ext.taskId).input('dl', sql.DateTime2, nd)
+        .query(`UPDATE Tasks SET deadline=@dl, status='EXTENDED', updatedAt=SYSDATETIME() WHERE id=@tid AND status='WAITING'`);
+      await logTaskEvent(pool, ext.taskId, 'WAITING', 'EXTENDED', 'Gia hạn được duyệt', req.user.id);
+      await sendTaskNotification(pool, ext.requestedById, 'Gia hạn được duyệt', `Gia hạn đến ${nd.toLocaleDateString('vi-VN')} đã được chấp thuận`, ext.taskId);
+    } else {
+      await pool.request().input('tid', sql.Int, ext.taskId).query(`UPDATE Tasks SET status=CASE WHEN status='WAITING' THEN 'IN_PROGRESS' ELSE status END, updatedAt=SYSDATETIME() WHERE id=@tid`);
+      await sendTaskNotification(pool, ext.requestedById, 'Gia hạn bị từ chối', 'Yêu cầu gia hạn không được chấp thuận', ext.taskId);
+    }
+    res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+// Legacy leader endpoints (old TaskAssignment model)
+app.get('/api/leader/tasks', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const date = req.query.date || new Date().toISOString().slice(0, 10);
+    const r = await pool.request().input('lid', sql.Int, req.user.id).input('date', sql.Date, date).query(`
+      SELECT ta.id, ta.taskId, ta.userId, ta.status, ta.deadline, ta.assignedDate, ta.note, ta.viewedAt, ta.startedAt, ta.completedAt, t.title, t.description, t.priority, t.estimatedMinutes, t.locationNote, u.fullName AS userName, u.userCode, u2.fullName AS assignedByName
+      FROM TaskAssignments ta JOIN Tasks t ON ta.taskId=t.id JOIN Users u ON ta.userId=u.id LEFT JOIN Users u2 ON ta.assignedById=u2.id
+      WHERE ta.assignedDate=@date AND (ta.userId=@lid OR u.leaderId=@lid)
+      ORDER BY u.fullName, CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END, ta.deadline ASC
+    `);
+    res.json(r.recordset);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/leader/task-assignments', authMiddleware, adminOrLeaderMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { taskId, userId, assignedDate, deadline, note } = req.body || {};
+    if (!taskId || !userId || !assignedDate || !deadline) return res.status(400).json({ error: 'Thiếu thông tin' });
+    const check = await pool.request().input('uid', sql.Int, parseInt(userId)).input('lid', sql.Int, req.user.id)
+      .query(`SELECT id FROM Users WHERE id=@uid AND (id=@lid OR leaderId=@lid) AND isDeleted=0`);
+    if (!check.recordset[0]) return res.status(403).json({ error: 'Nhân viên không thuộc đội của bạn' });
+    const dl = new Date(deadline);
+    if (isNaN(dl.getTime())) return res.status(400).json({ error: 'Hạn chót không hợp lệ' });
+    const r = await pool.request()
+      .input('taskId', sql.Int, parseInt(taskId)).input('userId', sql.Int, parseInt(userId))
+      .input('assignedDate', sql.Date, assignedDate).input('deadline', sql.DateTime2, dl)
+      .input('note', sql.NVarChar, note ? String(note).trim() : null).input('assignedById', sql.Int, req.user.id)
+      .query(`INSERT INTO TaskAssignments (taskId,userId,assignedDate,deadline,note,assignedById) OUTPUT INSERTED.id VALUES (@taskId,@userId,@assignedDate,@deadline,@note,@assignedById)`);
+    await logTaskStatus(pool, r.recordset[0].id, 'pending', 'Giao việc bởi trưởng nhóm', req.user.id);
+    res.json({ id: r.recordset[0].id });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ===== ADMIN TEAM MANAGEMENT =====
+
+app.get('/api/admin/users/leaders', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const r = await pool.request().query(`SELECT id, fullName, userCode, team FROM Users WHERE role='leader' AND isDeleted=0 AND isActive=1 ORDER BY fullName`);
+    res.json(r.recordset);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.put('/api/admin/users/:id/set-leader', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { leaderId } = req.body || {};
+    const leaderIdVal = leaderId ? parseInt(leaderId) : null;
+    await pool.request().input('uid', sql.Int, parseInt(req.params.id)).input('leaderId', sql.Int, leaderIdVal)
+      .query(`UPDATE Users SET leaderId=@leaderId WHERE id=@uid AND isDeleted=0`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/users/employees', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const r = await pool.request().query(`SELECT id, fullName, userCode FROM Users WHERE status='approved' AND isDeleted=0 AND isActive=1 ORDER BY fullName`);
+    res.json(r.recordset);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Leader drill-down: admin sees a leader's tasks + their team's sub-task assignments
+app.get('/api/admin/tasks/leader-overview/:leaderId', authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const leaderId = parseInt(req.params.leaderId);
+    const [leaderRes, tasksRes, teamRes] = await Promise.all([
+      pool.request().input('lid', sql.Int, leaderId)
+        .query(`SELECT id, fullName, userCode, team FROM Users WHERE id=@lid AND role='leader' AND isDeleted=0`),
+      pool.request().input('lid', sql.Int, leaderId).query(`
+        SELECT t.id, t.title, t.status, t.priority, t.progress, t.deadline, t.locationNote, t.createdAt,
+          (SELECT COUNT(*) FROM Tasks c WHERE c.parentTaskId=t.id AND c.status!='CANCELLED') AS childCount,
+          (SELECT COUNT(*) FROM Tasks c WHERE c.parentTaskId=t.id AND c.status='COMPLETED') AS completedChildCount
+        FROM Tasks t WHERE t.ownerId=@lid AND t.parentTaskId IS NULL AND t.status NOT IN ('CANCELLED')
+        ORDER BY CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END, t.deadline ASC`),
+      pool.request().input('lid', sql.Int, leaderId).query(`
+        SELECT u.id, u.fullName, u.userCode, u.team,
+          COUNT(t.id) AS total,
+          SUM(CASE WHEN t.status='COMPLETED' THEN 1 ELSE 0 END) AS completed,
+          SUM(CASE WHEN t.status='IN_PROGRESS' THEN 1 ELSE 0 END) AS inProgress,
+          SUM(CASE WHEN t.status NOT IN ('COMPLETED','CANCELLED') AND t.deadline<SYSDATETIME() THEN 1 ELSE 0 END) AS overdue
+        FROM Users u
+        LEFT JOIN Tasks t ON t.assignedTo=u.id AND t.ownerId=@lid AND t.status!='CANCELLED'
+        WHERE u.leaderId=@lid AND u.isDeleted=0 AND u.isActive=1
+        GROUP BY u.id, u.fullName, u.userCode, u.team ORDER BY u.fullName`),
+    ]);
+    if (!leaderRes.recordset[0]) return res.status(404).json({ error: 'Không tìm thấy Leader' });
+    res.json({ leader: leaderRes.recordset[0], tasks: tasksRes.recordset, team: teamRes.recordset });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ===================== END TASK MANAGEMENT =====================
 
 const server = http.createServer(app);
 

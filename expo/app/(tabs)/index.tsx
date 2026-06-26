@@ -1,8 +1,9 @@
+import MLWatermark from "@/components/MLWatermark";
 import Colors from "@/constants/colors";
 import { useGeofencing } from "@/hooks/useGeofencing";
 import { useGps } from "@/hooks/useGps";
 import { useAuth } from "@/providers/AuthProvider";
-import { Redirect, useFocusEffect } from "expo-router";
+import { Redirect, useFocusEffect, useRouter } from "expo-router";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { LinearGradient } from "expo-linear-gradient";
 import * as FileSystem from "expo-file-system/legacy";
@@ -18,6 +19,8 @@ import {
   ScrollView,
   Image,
   Animated,
+  Modal,
+  TextInput,
 } from "react-native";
 import {
   MapPin,
@@ -29,6 +32,7 @@ import {
   ShieldAlert,
   Bell,
   Navigation,
+  AlertTriangle,
 } from "lucide-react-native";
 import { API, TARGETS } from "@/constants/api";
 import TapImage from "@/components/TapImage";
@@ -50,6 +54,7 @@ export default function CheckInScreenWrapper() {
 
 function CheckInScreen() {
   const { user, startLocationTracking, stopLocationTracking, refreshShiftStatusFromServer } = useAuth();
+  const router = useRouter();
   // GPS warm-up hook — must be called before useFocusEffect to avoid hook-order issues.
   const { refreshIfStale: gpsRefreshIfStale } = useGps();
 
@@ -192,6 +197,12 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
   const [isFaceAutoCaptureActive, setIsFaceAutoCaptureActive] = useState(false);
   const progressAnim = useRef(new Animated.Value(0)).current;
 
+  // Checkout task review state
+  const [checkoutPendingTasks, setCheckoutPendingTasks] = useState<any[]>([]);
+  const [showCheckoutModal, setShowCheckoutModal] = useState(false);
+  const [checkoutUpdates, setCheckoutUpdates] = useState<Record<number, { status: string; note: string; newDeadline: string }>>({});
+  const [checkoutSubmitting, setCheckoutSubmitting] = useState(false);
+
   useEffect(() => {
     if (geoLoading || isInside || distance == null || !selectedTarget) return;
     const now = Date.now();
@@ -249,6 +260,50 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
     }
     return null;
   }, [progressAnim]);
+
+  const handleCheckoutPress = async () => {
+    try {
+      const res = await fetch(API.TASKS.CHECKOUT_PENDING, {
+        headers: { Authorization: `Bearer ${user?.token}` },
+      });
+      if (res.ok) {
+        const pending = await res.json();
+        if (Array.isArray(pending) && pending.length > 0) {
+          setCheckoutPendingTasks(pending);
+          const defaults: Record<number, { status: string; note: string; newDeadline: string }> = {};
+          pending.forEach((t: any) => {
+            defaults[t.id] = { status: "incomplete", note: "", newDeadline: "" };
+          });
+          setCheckoutUpdates(defaults);
+          setShowCheckoutModal(true);
+          return;
+        }
+      }
+    } catch {}
+    startCheckIn("checkout");
+  };
+
+  const submitCheckoutTasks = async () => {
+    setCheckoutSubmitting(true);
+    try {
+      const updates = Object.entries(checkoutUpdates).map(([id, u]) => ({
+        id: parseInt(id),
+        status: u.status,
+        note: u.note || undefined,
+        newDeadline: u.status === "extended" && u.newDeadline
+          ? new Date(Date.now() + parseFloat(u.newDeadline) * 3600000).toISOString()
+          : undefined,
+      }));
+      await fetch(API.TASKS.CHECKOUT_SUBMIT, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${user?.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ updates }),
+      });
+    } catch {}
+    setShowCheckoutModal(false);
+    setCheckoutSubmitting(false);
+    startCheckIn("checkout");
+  };
 
   const startCheckIn = async (type: "checkin" | "checkout") => {
     if (!selectedTargetId || !selectedTarget) return;
@@ -383,7 +438,11 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
         setCapturedPhoto(null);
         setActiveShiftId(null);
         setMode("success");
-        setTimeout(() => setMode("none"), 2000);
+        const wasCheckin = pendingCheckType === "checkin";
+        setTimeout(() => {
+          setMode("none");
+          if (wasCheckin) router.push("/(tabs)/tasks");
+        }, 2000);
         return;
       } else {
         const data = await response.json().catch(() => ({}));
@@ -534,7 +593,9 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
+    <View style={styles.container}>
+    <MLWatermark />
+    <ScrollView contentContainerStyle={styles.scroll}>
       <LinearGradient colors={[Colors.surface, Colors.primary]} style={styles.header}>
         <Text style={styles.greeting}>Xin chào, {user?.name?.split(" ").pop() ?? "Bạn"}</Text>
         <View style={styles.targetSelector}>
@@ -666,7 +727,7 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
 
         <TouchableOpacity
           style={[styles.actionButton, styles.checkOutButton, !canCheckOut && styles.disabledButton]}
-          onPress={() => startCheckIn("checkout")}
+          onPress={handleCheckoutPress}
           disabled={!canCheckOut}
           testID="checkout-button"
         >
@@ -678,6 +739,99 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
         })()}
       </View>
 
+      {/* Checkout Task Review Modal */}
+      <Modal visible={showCheckoutModal} transparent animationType="slide">
+        <View style={styles.checkoutModalOverlay}>
+          <View style={styles.checkoutModalBox}>
+            <View style={styles.checkoutModalHeader}>
+              <AlertTriangle size={20} color={Colors.warning} />
+              <Text style={styles.checkoutModalTitle}>Xem lại công việc chưa xong</Text>
+            </View>
+            <Text style={styles.checkoutModalSub}>
+              Có {checkoutPendingTasks.length} công việc chưa hoàn thành. Vui lòng cập nhật trạng thái trước khi ra ca.
+            </Text>
+            <ScrollView style={{ maxHeight: 320 }} showsVerticalScrollIndicator={false}>
+              {checkoutPendingTasks.map((task: any) => {
+                const upd = checkoutUpdates[task.id] || { status: "incomplete", note: "", newDeadline: "" };
+                return (
+                  <View key={task.id} style={styles.checkoutTaskCard}>
+                    <Text style={styles.checkoutTaskTitle}>{task.title}</Text>
+                    <View style={styles.checkoutStatusRow}>
+                      {["completed", "incomplete", "extended"].map((s) => (
+                        <TouchableOpacity
+                          key={s}
+                          style={[
+                            styles.checkoutStatusBtn,
+                            upd.status === s && {
+                              backgroundColor: s === "completed" ? Colors.success + "33"
+                                : s === "extended" ? "#9B59B622"
+                                : Colors.danger + "22",
+                              borderColor: s === "completed" ? Colors.success
+                                : s === "extended" ? "#9B59B6"
+                                : Colors.danger,
+                            },
+                          ]}
+                          onPress={() =>
+                            setCheckoutUpdates((prev) => ({ ...prev, [task.id]: { ...upd, status: s } }))
+                          }
+                        >
+                          <Text style={[
+                            styles.checkoutStatusBtnText,
+                            upd.status === s && {
+                              color: s === "completed" ? Colors.success
+                                : s === "extended" ? "#9B59B6"
+                                : Colors.danger,
+                              fontWeight: "700" as const,
+                            },
+                          ]}>
+                            {s === "completed" ? "Hoàn thành" : s === "extended" ? "Gia hạn" : "Chưa xong"}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                    {upd.status === "extended" && (
+                      <TextInput
+                        style={styles.checkoutExtInput}
+                        placeholder="Số giờ gia hạn (VD: 2)"
+                        placeholderTextColor={Colors.textMuted}
+                        value={upd.newDeadline}
+                        onChangeText={(v) =>
+                          setCheckoutUpdates((prev) => ({ ...prev, [task.id]: { ...upd, newDeadline: v } }))
+                        }
+                        keyboardType="numeric"
+                      />
+                    )}
+                    <TextInput
+                      style={styles.checkoutNoteInput}
+                      placeholder="Ghi chú (không bắt buộc)..."
+                      placeholderTextColor={Colors.textMuted}
+                      value={upd.note}
+                      onChangeText={(v) =>
+                        setCheckoutUpdates((prev) => ({ ...prev, [task.id]: { ...upd, note: v } }))
+                      }
+                    />
+                  </View>
+                );
+              })}
+            </ScrollView>
+            <View style={styles.checkoutModalBtns}>
+              <TouchableOpacity style={styles.checkoutSkipBtn} onPress={() => { setShowCheckoutModal(false); startCheckIn("checkout"); }}>
+                <Text style={styles.checkoutSkipText}>Bỏ qua</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.checkoutConfirmBtn}
+                onPress={submitCheckoutTasks}
+                disabled={checkoutSubmitting}
+              >
+                {checkoutSubmitting
+                  ? <ActivityIndicator size="small" color="#fff" />
+                  : <Text style={styles.checkoutConfirmText}>Lưu &amp; Ra ca</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       <View style={styles.tipsCard}>
         <Text style={styles.tipsTitle}>Lưu ý chấm công</Text>
         <Text style={styles.tipItem}>• Chỉ chấm công khi đứng trong bán kính {selectedTarget.radius}m</Text>
@@ -687,6 +841,7 @@ const [isLoadingShifts, setIsLoadingShifts] = useState(true);
         <Text style={styles.tipItem}>• Nếu ngoài vùng, hệ thống sẽ phát âm báo</Text>
       </View>
     </ScrollView>
+    </View>
   );
 }
 
@@ -736,13 +891,13 @@ const styles = StyleSheet.create({
   cameraTitle: { color: "#fff", fontSize: 16, fontWeight: "700" as const },
   faceFrameContainer: { width: 240, height: 340, position: "relative", marginTop: 40, alignItems: "center" },
   faceFrame: { width: 240, height: 300, position: "relative" },
-  faceCornerTL: { position: "absolute", top: 0, left: 0, width: 30, height: 30, borderTopWidth: 3, borderLeftWidth: 3, borderColor: "#00C897" },
-  faceCornerTR: { position: "absolute", top: 0, right: 0, width: 30, height: 30, borderTopWidth: 3, borderRightWidth: 3, borderColor: "#00C897" },
-  faceCornerBL: { position: "absolute", bottom: 0, left: 0, width: 30, height: 30, borderBottomWidth: 3, borderLeftWidth: 3, borderColor: "#00C897" },
-  faceCornerBR: { position: "absolute", bottom: 0, right: 0, width: 30, height: 30, borderBottomWidth: 3, borderRightWidth: 3, borderColor: "#00C897" },
+  faceCornerTL: { position: "absolute", top: 0, left: 0, width: 30, height: 30, borderTopWidth: 3, borderLeftWidth: 3, borderColor: "#2563EB" },
+  faceCornerTR: { position: "absolute", top: 0, right: 0, width: 30, height: 30, borderTopWidth: 3, borderRightWidth: 3, borderColor: "#2563EB" },
+  faceCornerBL: { position: "absolute", bottom: 0, left: 0, width: 30, height: 30, borderBottomWidth: 3, borderLeftWidth: 3, borderColor: "#2563EB" },
+  faceCornerBR: { position: "absolute", bottom: 0, right: 0, width: 30, height: 30, borderBottomWidth: 3, borderRightWidth: 3, borderColor: "#2563EB" },
   faceHint: { color: "#fff", fontSize: 14, marginTop: 20, fontWeight: "600" as const },
   progressContainer: { width: 240, marginTop: 10, alignItems: "center" },
-  faceProgressBar: { height: 8, backgroundColor: "#00C897", borderRadius: 4, alignSelf: "stretch" },
+  faceProgressBar: { height: 8, backgroundColor: "#2563EB", borderRadius: 4, alignSelf: "stretch" },
   progressText: { color: "#fff", fontSize: 12, marginTop: 8, fontWeight: "600" },
   captureButton: { width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(255,255,255,0.3)", alignItems: "center", justifyContent: "center", borderWidth: 4, borderColor: "#fff", marginBottom: 20 },
   captureInner: { width: 56, height: 56, borderRadius: 28, backgroundColor: "#fff" },
@@ -762,7 +917,7 @@ const styles = StyleSheet.create({
   successTitle: { fontSize: 24, fontWeight: "800" as const, color: Colors.text, marginBottom: 8 },
   successSubtitle: { fontSize: 14, color: Colors.textMuted },
   targetChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
-  targetChipActive: { borderColor: Colors.secondary, backgroundColor: "rgba(0,200,151,0.1)" },
+  targetChipActive: { borderColor: Colors.secondary, backgroundColor: "rgba(37,99,235,0.1)" },
   targetChipDisabled: { opacity: 0.45 },
   targetChipText: { fontSize: 14, color: Colors.textMuted, fontWeight: "600" as const },
   targetChipTextActive: { color: Colors.secondary },
@@ -770,4 +925,76 @@ const styles = StyleSheet.create({
   assignedBadge: { marginTop: 2, fontSize: 11, color: Colors.secondary, fontWeight: "800" as const },
   loadingContainer: { flex: 1, alignItems: "center", justifyContent: "center" },
   loadingText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
+  checkoutModalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" },
+  checkoutModalBox: {
+    backgroundColor: Colors.surface,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    maxHeight: "85%",
+    gap: 12,
+    paddingBottom: 30,
+  },
+  checkoutModalHeader: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8 },
+  checkoutModalTitle: { fontSize: 17, fontWeight: "800" as const, color: Colors.text },
+  checkoutModalSub: { fontSize: 13, color: Colors.textMuted, lineHeight: 18 },
+  checkoutTaskCard: {
+    backgroundColor: Colors.surfaceLight,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 10,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  checkoutTaskTitle: { fontSize: 14, fontWeight: "700" as const, color: Colors.text },
+  checkoutStatusRow: { flexDirection: "row" as const, gap: 6 },
+  checkoutStatusBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    alignItems: "center" as const,
+    backgroundColor: Colors.primary,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  checkoutStatusBtnText: { fontSize: 11, color: Colors.textMuted, fontWeight: "600" as const },
+  checkoutExtInput: {
+    backgroundColor: Colors.primary,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    color: Colors.text,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    fontSize: 13,
+  },
+  checkoutNoteInput: {
+    backgroundColor: Colors.primary,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    color: Colors.text,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    fontSize: 13,
+  },
+  checkoutModalBtns: { flexDirection: "row" as const, gap: 10, marginTop: 4 },
+  checkoutSkipBtn: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 12,
+    backgroundColor: Colors.surfaceLight,
+    alignItems: "center" as const,
+  },
+  checkoutSkipText: { color: Colors.textMuted, fontWeight: "700" as const, fontSize: 14 },
+  checkoutConfirmBtn: {
+    flex: 2,
+    paddingVertical: 14,
+    borderRadius: 12,
+    backgroundColor: Colors.accent,
+    alignItems: "center" as const,
+    justifyContent: "center" as const,
+  },
+  checkoutConfirmText: { color: "#fff", fontWeight: "700" as const, fontSize: 14 },
 });

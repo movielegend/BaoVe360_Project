@@ -31,7 +31,7 @@ const ADMIN_MENU = [
   { id: "users", title: "Quản lý nhân sự", subtitle: "Hồ sơ, phân quyền, chức danh", icon: Users, color: "#8B5CF6", route: "/admin-users" },
   { id: "shifts", title: "Quản lý lịch làm", subtitle: "Điều động, phân ca làm việc", icon: Calendar, color: "#6366F1", route: "/admin-shifts" },
   { id: "targets", title: "Quản lý mục tiêu", subtitle: "Ghim tọa độ GPS, đơn giá/giờ", icon: Target, color: "#F59E0B", route: "/admin-targets" },
-  { id: "payroll", title: "Tính lương tự động", subtitle: "Chốt công, xuất Excel", icon: Wallet, color: "#10B981", route: "/admin-payroll" },
+  { id: "payroll", title: "Tính lương tự động", subtitle: "Chốt công, xuất Excel", icon: Wallet, color: "#2563EB", route: "/admin-payroll" },
   { id: "inventory", title: "Quản lý kho", subtitle: "Thiết bị, nhập-xuất-tồn", icon: Package, color: "#EC4899", route: "/admin-inventory" },
   { id: "equipment-reports", title: "Báo cáo tài sản", subtitle: "Báo hư hỏng/mất mát từ nhân viên", icon: AlertTriangle, color: "#F97316", route: "/admin-equipment-reports" },
   { id: "pending", title: "Duyệt đăng ký", subtitle: "Tài khoản chờ xác nhận", icon: UserCheck, color: "#06B6D4", route: "/admin-pending-registrations" },
@@ -45,7 +45,7 @@ const LEADER_MENU = [
   { id: "shifts", title: "Điều động ca làm", subtitle: "Phân ca cho nhân viên", icon: Calendar, color: "#6366F1", route: "/admin-shifts" },
   { id: "inventory", title: "Kho công cụ đội", subtitle: "Mượn/trả, báo hỏng/mất", icon: Package, color: "#EC4899", route: "/admin-inventory" },
   { id: "equipment-reports", title: "Báo cáo tài sản", subtitle: "Báo hư hỏng/mất mát từ nhân viên", icon: AlertTriangle, color: "#F97316", route: "/admin-equipment-reports" },
-  { id: "payroll", title: "Lương tạm tính", subtitle: "Chỉ xem, không xuất Excel", icon: Wallet, color: "#10B981", route: "/admin-payroll" },
+  { id: "payroll", title: "Lương tạm tính", subtitle: "Chỉ xem, không xuất Excel", icon: Wallet, color: "#2563EB", route: "/admin-payroll" },
   { id: "notifications", title: "Thông báo từ đội", subtitle: "Báo cáo & yêu cầu", icon: Bell, color: "#EF4444", route: "/admin-notifications" },
 ];
 
@@ -78,7 +78,7 @@ export default function AdminDashboardScreen() {
       <View style={styles.statsRow}>
         <StatBox icon={Users} label={isLeader ? "Nhân viên đội" : "Nhân viên"} value={isLeader ? "2" : "3"} color="#3B82F6" />
         <StatBox icon={Building2} label="Mục tiêu" value="2" color="#F59E0B" />
-        <StatBox icon={ClipboardList} label="Chấm công hôm nay" value="5" color="#10B981" />
+        <StatBox icon={ClipboardList} label="Chấm công hôm nay" value="5" color="#2563EB" />
         <StatBox icon={UserCheck} label={isLeader ? "Yêu cầu" : "Chờ duyệt"} value="1" color="#EF4444" />
       </View>
 

@@ -1,4 +1,5 @@
 import Colors from "@/constants/colors";
+import MLWatermark from "@/components/MLWatermark";
 import { useAuth } from "@/providers/AuthProvider";
 import { loadRememberedLogin, saveRememberedLogin } from "@/utils/rememberLogin";
 import { useRouter } from "expo-router";
@@ -57,6 +58,7 @@ export default function LoginScreen() {
       behavior={Platform.OS === "ios" ? "padding" : "height"}
       style={styles.container}
     >
+      <MLWatermark />
       <ScrollView 
         contentContainerStyle={styles.scroll} 
         keyboardShouldPersistTaps="handled"
@@ -66,7 +68,7 @@ export default function LoginScreen() {
           <View style={styles.iconCircle}>
             <Shield size={48} color={Colors.secondary} />
           </View>
-          <Text style={styles.title}>Bảo Vệ 360</Text>
+          <Text style={styles.title}>Movie Legend</Text>
           <Text style={styles.subtitle}>Hệ thống quản lý bảo vệ thông minh</Text>
         </View>
 
@@ -161,14 +163,31 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     borderWidth: 1,
     borderColor: Colors.border,
+    shadowColor: Colors.secondary,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.4,
+    shadowRadius: 20,
+    elevation: 10,
   },
   title: { fontSize: 28, fontWeight: "800" as const, color: Colors.text, marginBottom: 8 },
   subtitle: { fontSize: 14, color: Colors.textMuted },
-  form: { gap: 12 },
+  form: {
+    gap: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.07)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    elevation: 6,
+    backgroundColor: 'transparent',
+    borderRadius: 16,
+    padding: 16,
+  },
   label: { fontSize: 14, fontWeight: "600" as const, color: Colors.text, marginBottom: 4 },
   input: {
     backgroundColor: Colors.surfaceLight,
-    borderRadius: 12,
+    borderRadius: 14,
     paddingHorizontal: 16,
     paddingVertical: 14,
     color: Colors.text,
@@ -204,6 +223,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 8,
     marginTop: 8,
+    shadowColor: Colors.secondary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    elevation: 8,
   },
   buttonText: { color: "#fff", fontSize: 16, fontWeight: "700" as const },
   registerLink: { alignItems: "center", marginTop: 16 },

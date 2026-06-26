@@ -1,3 +1,4 @@
+import MLWatermark from "@/components/MLWatermark";
 import Colors from "@/constants/colors";
 import { useAuth } from "@/providers/AuthProvider";
 import { useSharedData } from "@/providers/SharedDataProvider";
@@ -64,11 +65,11 @@ export default function NotificationsScreen() {
       case "dispatch": return <MapPin size={18} color="#F59E0B" />;
       case "leave_approved": return <CheckCircle size={18} color={Colors.secondary} />;
       case "leave_rejected": return <XCircle size={18} color={Colors.danger} />;
-      case "registration_approved": return <CheckCircle size={18} color="#10B981" />;
+      case "registration_approved": return <CheckCircle size={18} color="#2563EB" />;
       case "password_reset_approved": return <KeyRound size={18} color={Colors.secondary} />;
       case "broadcast": return <Megaphone size={18} color="#F59E0B" />;
       case "equipment": return <Package size={18} color="#EC4899" />;
-      case "salary": return <Wallet size={18} color="#10B981" />;
+      case "salary": return <Wallet size={18} color="#2563EB" />;
       case "shift": return <CalendarCheck size={18} color="#3B82F6" />;
       case "target": return <Target size={18} color="#F59E0B" />;
       case "inventory": return <Package size={18} color="#EC4899" />;
@@ -84,6 +85,7 @@ export default function NotificationsScreen() {
 
   return (
     <View style={styles.container}>
+      <MLWatermark />
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
           <ChevronLeft size={24} color={Colors.text} />
@@ -136,13 +138,13 @@ const styles = StyleSheet.create({
   iconBtn: { padding: 4 },
   headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
   headerSub: { fontSize: 12, color: Colors.secondary, marginTop: 2, fontWeight: "600" as const },
-  markAllBtn: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-end", marginRight: 16, marginBottom: 8, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20, backgroundColor: "rgba(0,200,151,0.1)" },
+  markAllBtn: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-end", marginRight: 16, marginBottom: 8, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20, backgroundColor: "rgba(37,99,235,0.1)" },
   markAllText: { color: Colors.secondary, fontSize: 12, fontWeight: "700" as const },
   list: { padding: 16, paddingBottom: 24 },
   empty: { alignItems: "center", justifyContent: "center", paddingVertical: 60 },
   emptyText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
   card: { flexDirection: "row", gap: 12, backgroundColor: Colors.surface, borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
-  cardUnread: { borderColor: Colors.secondary, backgroundColor: "rgba(0,200,151,0.05)" },
+  cardUnread: { borderColor: Colors.secondary, backgroundColor: "rgba(37,99,235,0.05)" },
   iconBox: { width: 40, height: 40, borderRadius: 12, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   title: { fontSize: 14, fontWeight: "700" as const, color: Colors.text, flexShrink: 1 },

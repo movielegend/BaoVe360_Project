@@ -15,6 +15,7 @@ import {
 import GoogleMapView, { type MapMarker } from "@/components/GoogleMapView";
 import { API } from "@/constants/api";
 import { useUnreadNotifications } from "@/hooks/useUnreadNotifications";
+import MLWatermark from "@/components/MLWatermark";
 
 interface EmployeeLocation {
   userId: number;
@@ -160,7 +161,7 @@ export default function AdminHomeScreen() {
       lng: lng as number,
       title: e.fullName, 
       subtitle: e.targetName ?? e.title, 
-      color: "#10B981",
+      color: "#2563EB",
     };
   });
 
@@ -180,12 +181,13 @@ export default function AdminHomeScreen() {
     { id: "targets",   label: "Mục tiêu",   icon: Target,        color: "#F59E0B", route: "/admin-targets" },
     { id: "users",     label: "Nhân sự",     icon: Users,         color: "#8B5CF6", route: "/admin-users" },
     { id: "history",   label: "Lịch sử CC",  icon: ClipboardList, color: "#3B82F6", route: "/admin-checkin-history" },
-    { id: "payroll",   label: "Lương",        icon: Wallet,        color: "#10B981", route: "/admin-payroll" },
+    { id: "payroll",   label: "Lương",        icon: Wallet,        color: "#2563EB", route: "/admin-payroll" },
     { id: "pending",   label: "Duyệt ĐK",    icon: UserCheck,     color: "#06B6D4", route: "/admin-pending-registrations" },
     { id: "inventory", label: "Kho CCHT",    icon: Package,       color: "#EC4899", route: "/admin-inventory" },
     { id: "reports",   label: "Báo cáo TS",  icon: AlertTriangle, color: "#F4A261", route: "/admin-equipment-reports" },
     { id: "notif",     label: "Thông báo",   icon: Bell,          color: "#EF4444", route: "/admin-notifications" },
     { id: "shifts",    label: "Lịch làm",    icon: Calendar,      color: "#06B6D4", route: "/admin-shifts" },
+    { id: "tasks",     label: "Công việc",   icon: ClipboardList, color: "#A78BFA", route: "/admin-tasks" },
   ] : [
     { id: "shifts",    label: "Phân ca",        icon: Calendar,      color: "#06B6D4", route: "/admin-shifts" },
     { id: "targets",   label: "Mục tiêu",       icon: Target,        color: "#F59E0B", route: "/admin-targets" },
@@ -200,6 +202,7 @@ export default function AdminHomeScreen() {
       contentContainerStyle={styles.scroll}
       refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={onRefresh} tintColor={Colors.secondary} />}
     >
+      <MLWatermark />
       {/* Header */}
       <View style={styles.header}>
         <View>
@@ -225,7 +228,7 @@ export default function AdminHomeScreen() {
 
       {/* Thống kê nhanh */}
       <View style={styles.statsRow}>
-        <StatCard label="Đang trực"  value={onlineEmps.length}  color="#10B981"        icon={<Radio         size={15} color="#10B981"        />} />
+        <StatCard label="Đang trực"  value={onlineEmps.length}  color="#2563EB"        icon={<Radio         size={15} color="#2563EB"        />} />
         <StatCard label="Offline"    value={offlineEmps.length} color={Colors.textMuted} icon={<Users         size={15} color={Colors.textMuted} />} />
         <StatCard label="Mục tiêu"   value={targets.length}     color="#F59E0B"        icon={<Target        size={15} color="#F59E0B"        />} />
         {isAdmin && pendingReports > 0 && (
@@ -254,7 +257,7 @@ export default function AdminHomeScreen() {
       {/* Chú thích */}
       <View style={styles.legendRow}>
         <LegendDot color="#F59E0B" label="Mục tiêu" />
-        <LegendDot color="#10B981" label="Đang trực" />
+        <LegendDot color="#2563EB" label="Đang trực" />
         {lastUpdated && (
           <Text style={styles.lastUpdated}>Cập nhật {lastUpdated.toLocaleTimeString("vi-VN")}</Text>
         )}
@@ -264,9 +267,9 @@ export default function AdminHomeScreen() {
       {selectedEmp && (
         <View style={styles.empDetailCard}>
           <View style={styles.empDetailHeader}>
-            <View style={[styles.statusBadge, { backgroundColor: selectedEmp.isOnline ? "rgba(16,185,129,0.15)" : "rgba(107,114,128,0.12)" }]}>
-              <View style={[styles.statusDot, { backgroundColor: selectedEmp.isOnline ? "#10B981" : "#6B7280" }]} />
-              <Text style={[styles.statusText, { color: selectedEmp.isOnline ? "#10B981" : "#6B7280" }]}>
+            <View style={[styles.statusBadge, { backgroundColor: selectedEmp.isOnline ? "rgba(37,99,235,0.15)" : "rgba(107,114,128,0.12)" }]}>
+              <View style={[styles.statusDot, { backgroundColor: selectedEmp.isOnline ? "#2563EB" : "#6B7280" }]} />
+              <Text style={[styles.statusText, { color: selectedEmp.isOnline ? "#2563EB" : "#6B7280" }]}>
                 {selectedEmp.isOnline ? "Đang trực" : "Offline"}
               </Text>
             </View>
@@ -339,7 +342,7 @@ export default function AdminHomeScreen() {
                 style={[styles.empRow, selectedId === e.userId && styles.empRowActive]}
                 onPress={() => setSelectedId(e.userId === selectedId ? null : e.userId)}
               >
-                <View style={[styles.statusDot, { backgroundColor: "#10B981" }]} />
+                <View style={[styles.statusDot, { backgroundColor: "#2563EB" }]} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.empName}>{e.fullName}</Text>
                   <Text style={styles.empMeta}>{e.title}</Text>
@@ -491,12 +494,12 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surface, borderRadius: 12, padding: 12,
     borderWidth: 1, borderColor: Colors.border,
   },
-  empRowActive: { borderColor: Colors.secondary, backgroundColor: "rgba(0,200,151,0.06)" },
+  empRowActive: { borderColor: Colors.secondary, backgroundColor: "rgba(37,99,235,0.06)" },
   empName: { fontSize: 14, fontWeight: "700" as const, color: Colors.text },
   empMeta: { fontSize: 12, color: Colors.textMuted, marginTop: 1 },
   targetTag: {
     flexDirection: "row", alignItems: "center", gap: 4,
-    backgroundColor: "rgba(0,200,151,0.1)", paddingHorizontal: 8, paddingVertical: 4,
+    backgroundColor: "rgba(37,99,235,0.1)", paddingHorizontal: 8, paddingVertical: 4,
     borderRadius: 12, maxWidth: 120,
   },
   targetTagText: { fontSize: 11, fontWeight: "700" as const, color: Colors.secondary },
