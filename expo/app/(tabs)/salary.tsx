@@ -1,4 +1,6 @@
-import Colors from "@/constants/colors";
+import { Colors } from "@/constants/theme";
+import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { API } from "@/constants/api";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRealtimeData } from "@/hooks/useRealtimeData";
@@ -66,6 +68,7 @@ interface ShiftAssignment {
 
 export default function SalaryScreen() {
   const { user } = useAuth();
+  const insets = useSafeAreaInsets();
   const [currentMonth, setCurrentMonth] = useState(new Date().getMonth() + 1);
   const [currentYear, setCurrentYear] = useState(new Date().getFullYear());
   const [overview, setOverview] = useState<PayrollRow | null>(null);
@@ -235,10 +238,16 @@ export default function SalaryScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
       <MLWatermark />
-      <View style={styles.header}>
+      <LinearGradient
+        colors={['#22C55E', '#16A34A']}
+        style={[styles.header, { paddingTop: insets.top + 12 }]}
+        start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+      >
+        <View style={styles.headerCircle} />
+        <Wallet size={28} color="rgba(255,255,255,0.85)" />
         <Text style={styles.headerTitle}>Bảng lương</Text>
         <Text style={styles.headerSubtitle}>Tháng {monthYear}</Text>
-      </View>
+      </LinearGradient>
 
       <View style={styles.overviewCard}>
         <View style={styles.overviewHeader}>
@@ -323,7 +332,7 @@ export default function SalaryScreen() {
       {shiftAssignment && (
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Phân ca làm</Text>
-          <View style={[styles.detailCard, { backgroundColor: Colors.surfaceLight, borderColor: shiftAssignment.isNightShift ? Colors.accent : Colors.secondary, borderWidth: 2 }]}>
+          <View style={[styles.detailCard, { backgroundColor: Colors.surface, borderColor: shiftAssignment.isNightShift ? Colors.warning : Colors.secondary, borderWidth: 2 }]}>
             <Text style={styles.shiftName}>{shiftAssignment.shiftName || 'Chưa đặt tên ca'}</Text>
             <Text style={styles.shiftTime}>
               {shiftAssignment.startTime ? shiftAssignment.startTime.slice(0, 5) : '--:--'} – {shiftAssignment.endTime ? shiftAssignment.endTime.slice(0, 5) : '--:--'}
@@ -449,7 +458,7 @@ export default function SalaryScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.background,
   },
   scroll: {
     paddingBottom: 24,
@@ -457,22 +466,30 @@ const styles = StyleSheet.create({
   loading: { marginHorizontal: 16, marginBottom: 10, flexDirection: "row", alignItems: "center", gap: 8 },
   loadingText: { fontSize: 12, color: Colors.textMuted, fontWeight: "600" as const },
   header: {
-    paddingHorizontal: 16,
-    paddingTop: 20,
-    paddingBottom: 12,
+    paddingHorizontal: 20,
+    paddingBottom: 20,
+    alignItems: 'center',
+    gap: 4,
+    overflow: 'hidden',
+  },
+  headerCircle: {
+    position: 'absolute', top: -40, right: -40,
+    width: 160, height: 160, borderRadius: 80,
+    backgroundColor: 'rgba(255,255,255,0.08)',
   },
   headerTitle: {
     fontSize: 22,
     fontWeight: "800" as const,
-    color: Colors.text,
+    color: '#fff',
+    marginTop: 6,
   },
   headerSubtitle: {
     fontSize: 14,
-    color: Colors.textMuted,
+    color: 'rgba(255,255,255,0.75)',
     marginTop: 2,
   },
   overviewCard: {
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.card,
     borderRadius: 16,
     marginHorizontal: 16,
     padding: 18,
@@ -503,7 +520,7 @@ const styles = StyleSheet.create({
   section: {
     marginHorizontal: 16,
     marginBottom: 16,
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.card,
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
@@ -547,7 +564,7 @@ const styles = StyleSheet.create({
     gap: 16,
     marginHorizontal: 16,
     marginBottom: 12,
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.card,
     borderRadius: 16,
     padding: 12,
     borderWidth: 1,
@@ -557,7 +574,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.border,
     alignItems: "center",
@@ -585,7 +602,7 @@ const styles = StyleSheet.create({
   emptyContainer: { padding: 32, alignItems: "center" },
   emptyText: { color: Colors.textMuted, marginTop: 12, textAlign: "center" },
   detailCard: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.card,
     borderRadius: 14,
     padding: 14,
     marginBottom: 10,
@@ -616,7 +633,7 @@ const styles = StyleSheet.create({
     fontWeight: "600" as const
   },
   emptyCard: {
-    backgroundColor: Colors.surfaceLight,
+    backgroundColor: Colors.surface,
     borderRadius: 14,
     padding: 24,
     borderWidth: 1,

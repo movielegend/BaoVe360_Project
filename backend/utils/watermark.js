@@ -1,6 +1,7 @@
-const sharp = require('sharp');
-const path = require('path');
-const fs = require('fs');
+const sharp  = require('sharp');
+const path   = require('path');
+const fs     = require('fs');
+const logger = require('./logger');
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -176,7 +177,7 @@ async function addWatermark(inputPath, options = {}) {
 
     return outputPath;
   } catch (error) {
-    console.error('Error adding watermark:', error);
+    logger.error({ tag: '[WATERMARK]', msg: 'error adding watermark', err: error });
     return null;
   }
 }

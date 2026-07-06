@@ -1,0 +1,373 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AccountStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  RESIGNED
+  TERMINATED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum RoleScopeType {
+  GLOBAL
+  COMPANY
+  BRANCH
+  DEPARTMENT
+}
+
+enum FaceProfileStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum EmploymentStatus {
+  PROBATION
+  OFFICIAL
+  ON_LEAVE
+  RESIGNED
+  TERMINATED
+}
+
+enum FacePoseType {
+  FRONT
+  LEFT
+  RIGHT
+}
+
+enum ApprovalAction {
+  CREATED
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model User {
+  id                String                @id @default(cuid())
+  userCode          String                @unique
+  phone             String                @unique
+  email             String?               @unique
+  passwordHash      String
+  accountStatus     AccountStatus         @default(PENDING)
+  approvalStatus    ApprovalStatus        @default(PENDING)
+  isActive          Boolean               @default(false)
+  lastLoginAt       DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  deletedAt         DateTime?
+  roles             UserRole[]
+  profile           EmployeeProfile?
+  approvalRequests  UserApprovalRequest[]
+  approvalHistories ApprovalHistory[]     @relation("ApprovalActor")
+  refreshSessions   RefreshSession[]
+  departmentMembers DepartmentMember[]
+  ledDepartments    Department[]          @relation("DepartmentLeader")
+  auditLogs         AuditLog[]            @relation("AuditActor")
+
+  @@map("users")
+}
+
+model Role {
+  id          String           @id @default(cuid())
+  code        String           @unique
+  name        String
+  description String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  deletedAt   DateTime?
+  users       UserRole[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  code        String           @unique
+  name        String
+  description String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  deletedAt   DateTime?
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model UserRole {
+  id        String        @id @default(cuid())
+  userId    String
+  roleId    String
+  scopeType RoleScopeType @default(GLOBAL)
+  scopeId   String?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  deletedAt DateTime?
+  user      User          @relation(fields: [userId], references: [id])
+  role      Role          @relation(fields: [roleId], references: [id])
+
+  @@unique([userId, roleId, scopeType, scopeId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  id           String     @id @default(cuid())
+  roleId       String
+  permissionId String
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  role         Role       @relation(fields: [roleId], references: [id])
+  permission   Permission @relation(fields: [permissionId], references: [id])
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model Company {
+  id          String       @id @default(cuid())
+  code        String       @unique
+  name        String
+  description String?
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  deletedAt   DateTime?
+  branches    Branch[]
+  departments Department[]
+
+  @@map("companies")
+}
+
+model Branch {
+  id          String       @id @default(cuid())
+  companyId   String
+  code        String
+  name        String
+  address     String?
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  deletedAt   DateTime?
+  company     Company      @relation(fields: [companyId], references: [id])
+  departments Department[]
+
+  @@unique([companyId, code])
+  @@map("branches")
+}
+
+model Department {
+  id               String                @id @default(cuid())
+  companyId        String
+  branchId         String?
+  parentId         String?
+  code             String
+  name             String
+  description      String?
+  leaderUserId     String?
+  isActive         Boolean               @default(true)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  deletedAt        DateTime?
+  company          Company               @relation(fields: [companyId], references: [id])
+  branch           Branch?               @relation(fields: [branchId], references: [id])
+  parent           Department?           @relation("DepartmentTree", fields: [parentId], references: [id])
+  children         Department[]          @relation("DepartmentTree")
+  leader           User?                 @relation("DepartmentLeader", fields: [leaderUserId], references: [id])
+  members          DepartmentMember[]
+  approvalRequests UserApprovalRequest[]
+
+  @@unique([companyId, code])
+  @@map("departments")
+}
+
+model Position {
+  id          String            @id @default(cuid())
+  code        String            @unique
+  name        String
+  description String?
+  isActive    Boolean           @default(true)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  deletedAt   DateTime?
+  profiles    EmployeeProfile[]
+
+  @@map("positions")
+}
+
+model DepartmentMember {
+  id           String     @id @default(cuid())
+  userId       String
+  departmentId String
+  positionId   String?
+  isPrimary    Boolean    @default(true)
+  joinedAt     DateTime   @default(now())
+  leftAt       DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  user         User       @relation(fields: [userId], references: [id])
+  department   Department @relation(fields: [departmentId], references: [id])
+
+  @@map("department_members")
+}
+
+model EmployeeProfile {
+  id                    String                @id @default(cuid())
+  userId                String                @unique
+  fullName              String
+  dateOfBirth           DateTime?
+  gender                Gender?
+  idCardNumber          String                @unique
+  idCardIssueDate       DateTime?
+  idCardIssuePlace      String?
+  permanentAddress      String?
+  temporaryAddress      String?
+  avatarUrl             String?
+  joinDate              DateTime?
+  officialDate          DateTime?
+  employmentStatus      EmploymentStatus      @default(PROBATION)
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  positionId            String?
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+  user                  User                  @relation(fields: [userId], references: [id])
+  position              Position?             @relation(fields: [positionId], references: [id])
+  bankAccounts          EmployeeBankAccount[]
+  documents             EmployeeDocument[]
+  faceProfile           FaceProfile?
+
+  @@map("employee_profiles")
+}
+
+model EmployeeBankAccount {
+  id            String          @id @default(cuid())
+  profileId     String
+  bankName      String
+  accountNumber String
+  accountName   String
+  isPrimary     Boolean         @default(false)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  deletedAt     DateTime?
+  profile       EmployeeProfile @relation(fields: [profileId], references: [id])
+
+  @@map("employee_bank_accounts")
+}
+
+model EmployeeDocument {
+  id        String          @id @default(cuid())
+  profileId String
+  type      String
+  fileUrl   String
+  fileName  String?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  deletedAt DateTime?
+  profile   EmployeeProfile @relation(fields: [profileId], references: [id])
+
+  @@map("employee_documents")
+}
+
+model UserApprovalRequest {
+  id                    String            @id @default(cuid())
+  userId                String
+  requestedDepartmentId String
+  status                ApprovalStatus    @default(PENDING)
+  rejectionReason       String?
+  decidedByUserId       String?
+  decidedAt             DateTime?
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+  user                  User              @relation(fields: [userId], references: [id])
+  requestedDepartment   Department        @relation(fields: [requestedDepartmentId], references: [id])
+  histories             ApprovalHistory[]
+
+  @@map("user_approval_requests")
+}
+
+model ApprovalHistory {
+  id                String              @id @default(cuid())
+  approvalRequestId String
+  actorUserId       String?
+  action            ApprovalAction
+  reason            String?
+  createdAt         DateTime            @default(now())
+  request           UserApprovalRequest @relation(fields: [approvalRequestId], references: [id])
+  actor             User?               @relation("ApprovalActor", fields: [actorUserId], references: [id])
+
+  @@map("approval_histories")
+}
+
+model FaceProfile {
+  id        String                  @id @default(cuid())
+  profileId String                  @unique
+  status    FaceProfileStatus       @default(PENDING)
+  createdAt DateTime                @default(now())
+  updatedAt DateTime                @updatedAt
+  profile   EmployeeProfile         @relation(fields: [profileId], references: [id])
+  images    FaceRegistrationImage[]
+
+  @@map("face_profiles")
+}
+
+model FaceRegistrationImage {
+  id            String       @id @default(cuid())
+  faceProfileId String
+  poseType      FacePoseType
+  imageUrl      String
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  faceProfile   FaceProfile  @relation(fields: [faceProfileId], references: [id])
+
+  @@unique([faceProfileId, poseType])
+  @@map("face_registration_images")
+}
+
+model RefreshSession {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String
+  deviceId  String?
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@map("refresh_sessions")
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String?
+  action      String
+  entityType  String
+  entityId    String?
+  metadata    Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+  actor       User?    @relation("AuditActor", fields: [actorUserId], references: [id])
+
+  @@map("audit_logs")
+}

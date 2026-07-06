@@ -1,4 +1,4 @@
-import Colors from "@/constants/colors";
+import { Colors, Shadow } from "@/constants/theme";
 import React, { useState, useMemo } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, Modal } from "react-native";
 import { ChevronLeft, X } from "lucide-react-native";
@@ -121,11 +121,12 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   card: {
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.card,
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
     borderColor: Colors.border,
+    ...Shadow.sm,
   },
   header: {
     flexDirection: "row",
@@ -144,7 +145,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: Colors.surfaceLight,
+    backgroundColor: Colors.surface,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -174,7 +175,7 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingVertical: 12,
     borderRadius: 10,
-    backgroundColor: Colors.surfaceLight,
+    backgroundColor: Colors.surface,
     alignItems: "center",
   },
   todayBtnText: { fontSize: 14, fontWeight: "600" as const, color: Colors.secondary },

@@ -4,10 +4,12 @@ import {
   ActivityIndicator, TextInput, Modal, Platform, RefreshControl, Switch,
 } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
+import { LinearGradient } from "expo-linear-gradient";
 import { useAuth } from "@/providers/AuthProvider";
 import MLWatermark from "@/components/MLWatermark";
-import Colors from "@/constants/colors";
+import { Colors, Spacing, Radius, Shadow } from "@/constants/theme";
 import { API } from "@/constants/api";
+import { DateField, TimeField } from "@/components/ui/DateTimeField";
 import {
   ArrowLeft, Users, CheckCircle, Clock, AlertTriangle, Plus, ChevronRight,
   TrendingUp, Calendar, MapPin, X, ClipboardList,
@@ -45,6 +47,15 @@ const STATUS_LABEL: Record<string, string> = {
   NEW: "Mới", NOT_STARTED: "Chưa bắt đầu", IN_PROGRESS: "Đang làm",
   PAUSED: "Tạm dừng", WAITING: "Chờ duyệt", EXTENDED: "Đã gia hạn",
   COMPLETED: "Hoàn thành", OVERDUE: "Quá hạn", CANCELLED: "Đã huỷ",
+};
+const STATUS_BG: Record<string, string> = {
+  NEW: Colors.surface, NOT_STARTED: Colors.surface, IN_PROGRESS: Colors.secondaryLight,
+  PAUSED: Colors.warningLight, WAITING: Colors.warningLight, EXTENDED: "#EDE9FE",
+  COMPLETED: Colors.successLight, OVERDUE: Colors.dangerLight, CANCELLED: Colors.surface,
+};
+const PRIORITY_BG: Record<Priority, string> = {
+  urgent: Colors.dangerLight, high: Colors.warningLight,
+  normal: Colors.secondaryLight, low: Colors.surface,
 };
 
 function fmtDateTime(iso: string | null) {
@@ -204,12 +215,17 @@ export default function LeaderTasksScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
-      <View style={styles.topBar}>
+      <LinearGradient
+        colors={Colors.gradientSecondary}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 0 }}
+        style={styles.topBar}
+      >
         <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
-          <ArrowLeft size={20} color={Colors.text} />
+          <ArrowLeft size={20} color={Colors.textInvert} />
         </TouchableOpacity>
         <Text style={styles.topBarTitle}>Quản lý nhóm</Text>
-      </View>
+      </LinearGradient>
 
       <View style={styles.tabRow}>
         <TabBtn id="my-tasks" label="Nhiệm vụ" icon={ClipboardList} />
@@ -411,12 +427,12 @@ export default function LeaderTasksScreen() {
                 <View style={{ flexDirection: "row", gap: 10 }}>
                   <View style={{ flex: 1 }}>
                     <FormField label="Ngày hạn chót">
-                      <TextInput style={styles.input} placeholder="YYYY-MM-DD" placeholderTextColor={Colors.textMuted} value={subDeadlineDate} onChangeText={setSubDeadlineDate} />
+                      <DateField value={subDeadlineDate} onChange={setSubDeadlineDate} />
                     </FormField>
                   </View>
                   <View style={{ flex: 1 }}>
                     <FormField label="Giờ">
-                      <TextInput style={styles.input} placeholder="17:00" placeholderTextColor={Colors.textMuted} value={subDeadlineTime} onChangeText={setSubDeadlineTime} />
+                      <TimeField value={subDeadlineTime} onChange={setSubDeadlineTime} />
                     </FormField>
                   </View>
                 </View>
@@ -475,6 +491,8 @@ function TaskCard({ task, onPress, showAssignee, rightAction }: {
 }) {
   const sc = STATUS_COLOR[task.status] || Colors.textMuted;
   const pc = PRIORITY_COLOR[task.priority];
+  const scBg = STATUS_BG[task.status] || Colors.surface;
+  const pcBg = PRIORITY_BG[task.priority] || Colors.surface;
   return (
     <TouchableOpacity style={styles.taskCard} onPress={onPress} activeOpacity={0.8}>
       <View style={[styles.priorityBar, { backgroundColor: pc }]} />
@@ -484,11 +502,11 @@ function TaskCard({ task, onPress, showAssignee, rightAction }: {
           <ChevronRight size={16} color={Colors.textMuted} />
         </View>
         <View style={styles.taskCardMeta}>
-          <View style={[styles.statusChip, { backgroundColor: sc + "22" }]}>
+          <View style={[styles.statusChip, { backgroundColor: scBg }]}>
             <View style={[styles.statusDot, { backgroundColor: sc }]} />
             <Text style={[styles.statusChipText, { color: sc }]}>{STATUS_LABEL[task.status] || task.status}</Text>
           </View>
-          <View style={[styles.priorityChip, { backgroundColor: pc + "22" }]}>
+          <View style={[styles.priorityChip, { backgroundColor: pcBg }]}>
             <Text style={[styles.priorityChipText, { color: pc }]}>{PRIORITY_LABEL[task.priority]}</Text>
           </View>
         </View>
@@ -552,11 +570,11 @@ function Stat({ label, value, color }: { label: string; value: number; color: st
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  topBar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingTop: Platform.OS === "ios" ? 52 : 16, paddingBottom: 12, gap: 8, backgroundColor: Colors.surface, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  container: { flex: 1, backgroundColor: Colors.background },
+  topBar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingTop: Platform.OS === "ios" ? 52 : 16, paddingBottom: 12, gap: 8 },
   backBtn: { padding: 6 },
-  topBarTitle: { flex: 1, fontSize: 18, fontWeight: "800" as const, color: Colors.text },
-  tabRow: { flexDirection: "row", backgroundColor: Colors.surface, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  topBarTitle: { flex: 1, fontSize: 18, fontWeight: "800" as const, color: Colors.textInvert },
+  tabRow: { flexDirection: "row", backgroundColor: Colors.card, borderBottomWidth: 1, borderBottomColor: Colors.border },
   tab: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 10, gap: 3 },
   tabActive: { borderBottomWidth: 2, borderBottomColor: Colors.secondary },
   tabText: { fontSize: 10, color: Colors.textMuted, fontWeight: "600" as const },
@@ -569,7 +587,7 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: 15, color: Colors.textMuted },
   emptySubText: { fontSize: 13, color: Colors.textMuted, textAlign: "center" as const, paddingHorizontal: 30 },
   // Task card
-  taskCard: { flexDirection: "row", backgroundColor: Colors.surface, borderRadius: 14, borderWidth: 1, borderColor: Colors.border, overflow: "hidden" },
+  taskCard: { flexDirection: "row", backgroundColor: Colors.card, borderRadius: 14, borderWidth: 1, borderColor: Colors.border, overflow: "hidden", ...Shadow.sm },
   priorityBar: { width: 4 },
   taskCardBody: { flex: 1, padding: 12, gap: 5 },
   taskCardHeader: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
@@ -584,23 +602,23 @@ const styles = StyleSheet.create({
   taskCardRowText: { fontSize: 12, color: Colors.textMuted, flex: 1 },
   acceptBtn: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: Colors.success, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7, alignSelf: "flex-start" as const },
   acceptBtnText: { color: "#fff", fontSize: 13, fontWeight: "700" as const },
-  splitBtn: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: Colors.secondary + "22", borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7, borderWidth: 1, borderColor: Colors.secondary, alignSelf: "flex-start" as const },
+  splitBtn: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: Colors.secondaryLight, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7, borderWidth: 1, borderColor: Colors.secondary, alignSelf: "flex-start" as const },
   splitBtnText: { color: Colors.secondary, fontSize: 13, fontWeight: "700" as const },
   // Progress cards
-  progressCard: { backgroundColor: Colors.surface, borderRadius: 16, padding: 14, gap: 8, borderWidth: 1, borderColor: Colors.border },
+  progressCard: { backgroundColor: Colors.card, borderRadius: 16, padding: 14, gap: 8, borderWidth: 1, borderColor: Colors.border, ...Shadow.sm },
   progressHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
-  avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.secondary + "33", alignItems: "center", justifyContent: "center" },
+  avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.secondaryLight, alignItems: "center", justifyContent: "center" },
   avatarText: { fontSize: 16, fontWeight: "800" as const, color: Colors.secondary },
   memberName: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
   memberCode: { fontSize: 12, color: Colors.textMuted },
   rateChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10 },
   rateText: { fontSize: 14, fontWeight: "800" as const },
   statsRow: { flexDirection: "row", gap: 4 },
-  statBox: { flex: 1, alignItems: "center", backgroundColor: Colors.surfaceLight, borderRadius: 8, paddingVertical: 6 },
+  statBox: { flex: 1, alignItems: "center", backgroundColor: Colors.surface, borderRadius: 8, paddingVertical: 6 },
   statValue: { fontSize: 16, fontWeight: "800" as const },
   statLabel: { fontSize: 9, color: Colors.textMuted, textAlign: "center" as const },
   // Extensions
-  extCard: { backgroundColor: Colors.surface, borderRadius: 14, padding: 14, gap: 8, borderWidth: 1, borderColor: Colors.border },
+  extCard: { backgroundColor: Colors.card, borderRadius: 14, padding: 14, gap: 8, borderWidth: 1, borderColor: Colors.border, ...Shadow.sm },
   extCardHeader: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
   extCardTitle: { flex: 1, fontSize: 15, fontWeight: "700" as const, color: Colors.text },
   extRow: { flexDirection: "row", gap: 8 },
@@ -613,21 +631,21 @@ const styles = StyleSheet.create({
   approveBtnText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
   // Modal
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "flex-end" },
-  modalSheet: { backgroundColor: Colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "90%", paddingBottom: Platform.OS === "ios" ? 34 : 16 },
+  modalSheet: { backgroundColor: Colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "90%", paddingBottom: Platform.OS === "ios" ? 34 : 16 },
   modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderBottomWidth: 1, borderBottomColor: Colors.border, gap: 10 },
   modalTitle: { fontSize: 17, fontWeight: "700" as const, color: Colors.text },
   modalSubtitle: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
   modalBody: { padding: 16, gap: 14, paddingBottom: 8 },
   // Form
-  formSection: { backgroundColor: Colors.surfaceLight, borderRadius: 14, padding: 14, gap: 12, borderWidth: 1, borderColor: Colors.border },
+  formSection: { backgroundColor: Colors.surface, borderRadius: 14, padding: 14, gap: 12, borderWidth: 1, borderColor: Colors.border },
   formSectionTitle: { fontSize: 11, fontWeight: "700" as const, color: Colors.textMuted, textTransform: "uppercase" as const, letterSpacing: 0.8, marginBottom: -4 },
   formField: { gap: 5 },
   formFieldLabel: { fontSize: 13, color: Colors.textMuted, fontWeight: "600" as const },
-  input: { backgroundColor: Colors.surface, borderRadius: 10, padding: 12, color: Colors.text, borderWidth: 1, borderColor: Colors.border, fontSize: 15 },
+  input: { backgroundColor: Colors.card, borderRadius: 10, padding: 12, color: Colors.text, borderWidth: 1, borderColor: Colors.border, fontSize: 15 },
   priorityRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
-  priorityBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.surface },
+  priorityBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.card },
   priorityBtnText: { fontSize: 13, color: Colors.textMuted, fontWeight: "600" as const },
-  pickerBtn: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: Colors.surface, borderRadius: 10, padding: 12, borderWidth: 1, borderColor: Colors.border },
+  pickerBtn: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: Colors.card, borderRadius: 10, padding: 12, borderWidth: 1, borderColor: Colors.border },
   pickerBtnText: { fontSize: 15, color: Colors.text },
   switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 4 },
   switchLabel: { fontSize: 15, color: Colors.text, fontWeight: "500" as const },
@@ -635,6 +653,6 @@ const styles = StyleSheet.create({
   submitBtnText: { color: "#fff", fontSize: 16, fontWeight: "800" as const },
   // Picker modal
   pickerItem: { paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  pickerItemActive: { backgroundColor: Colors.secondary + "11" },
+  pickerItemActive: { backgroundColor: Colors.secondaryLight },
   pickerItemText: { fontSize: 15, color: Colors.text },
 });

@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import * as Location from "expo-location";
 import { useAuth } from "./AuthProvider";
+import { haversineM } from "@/utils/geoUtils";
 
 // ── Tuning constants ─────────────────────────────────────────────────────────
 const GPS_CACHE_MAX_AGE_MS = 20_000;   // cache older than 20 s = stale
@@ -52,19 +53,6 @@ export interface GpsContextValue {
   refreshIfStale: () => Promise<GpsLocation | null>;
   /** Unconditionally call getCurrentPositionAsync(High) and update cache. */
   forceRefresh: () => Promise<GpsLocation | null>;
-}
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-function haversineM(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6_371_000;
-  const dLat = (lat2 - lat1) * (Math.PI / 180);
-  const dLon = (lon2 - lon1) * (Math.PI / 180);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1 * (Math.PI / 180)) *
-      Math.cos(lat2 * (Math.PI / 180)) *
-      Math.sin(dLon / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 // ── Context ──────────────────────────────────────────────────────────────────

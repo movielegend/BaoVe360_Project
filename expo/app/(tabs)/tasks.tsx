@@ -11,8 +11,9 @@ import {
   Alert,
 } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
+import { LinearGradient } from "expo-linear-gradient";
 import { useAuth } from "@/providers/AuthProvider";
-import Colors from "@/constants/colors";
+import { Colors, Spacing, Radius, Shadow } from "@/constants/theme";
 import { API } from "@/constants/api";
 import {
   CheckCircle,
@@ -279,7 +280,7 @@ export default function TasksScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
-      <View style={styles.header}>
+      <LinearGradient colors={Colors.gradientPrimary} style={styles.header}>
         <Text style={styles.headerTitle}>{isLeader ? "Nhiệm vụ của tôi" : "Công việc của tôi"}</Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           {stats.overdue > 0 && (
@@ -298,8 +299,16 @@ export default function TasksScreen() {
               <Text style={styles.leaderBtnText}>Đội</Text>
             </TouchableOpacity>
           )}
+          <TouchableOpacity
+            style={[styles.leaderBtn, { backgroundColor: "#7C3AED20", borderColor: "#7C3AED40" }]}
+            onPress={() => router.push(isLeader ? "/work-dashboard" : "/employee-tasks")}
+            activeOpacity={0.8}
+          >
+            <ListTodo size={14} color="#7C3AED" />
+            <Text style={[styles.leaderBtnText, { color: "#7C3AED" }]}>CV V2</Text>
+          </TouchableOpacity>
         </View>
-      </View>
+      </LinearGradient>
 
       <View style={styles.statsRow}>
         <StatBox label="Tổng" value={stats.total} color={Colors.secondary} />
@@ -386,7 +395,7 @@ function StatBox({ label, value, color }: { label: string; value: number; color:
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
+  container: { flex: 1, backgroundColor: Colors.background },
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -395,7 +404,7 @@ const styles = StyleSheet.create({
     paddingTop: 16,
     paddingBottom: 8,
   },
-  headerTitle: { fontSize: 22, fontWeight: "800" as const, color: Colors.text },
+  headerTitle: { fontSize: 22, fontWeight: "800" as const, color: Colors.textInvert },
   overdueChip: {
     flexDirection: "row",
     alignItems: "center",
@@ -426,12 +435,13 @@ const styles = StyleSheet.create({
   },
   statBox: {
     flex: 1,
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.card,
     borderRadius: 12,
     paddingVertical: 10,
     alignItems: "center",
     borderWidth: 1,
     borderColor: Colors.border,
+    ...Shadow.sm,
   },
   statValue: { fontSize: 20, fontWeight: "800" as const },
   statLabel: { fontSize: 10, color: Colors.textMuted, marginTop: 2 },
@@ -461,7 +471,7 @@ const styles = StyleSheet.create({
     minWidth: 20,
     height: 20,
     borderRadius: 10,
-    backgroundColor: Colors.surfaceLight,
+    backgroundColor: Colors.surface,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 4,
@@ -476,11 +486,12 @@ const styles = StyleSheet.create({
   emptySubtitle: { fontSize: 14, color: Colors.textMuted, textAlign: "center" as const },
   card: {
     flexDirection: "row",
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.card,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: Colors.border,
     overflow: "hidden",
+    ...Shadow.sm,
   },
   priorityBar: { width: 4 },
   cardBody: { flex: 1, padding: 12, gap: 8 },
@@ -488,7 +499,7 @@ const styles = StyleSheet.create({
   cardTitleRow: { flex: 1, flexDirection: "row", alignItems: "flex-start", gap: 6, flexWrap: "wrap" },
   cardTitle: { flex: 1, fontSize: 15, fontWeight: "700" as const, color: Colors.text },
   newBadge: {
-    backgroundColor: Colors.accent,
+    backgroundColor: Colors.primary,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,

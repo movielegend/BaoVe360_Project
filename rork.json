@@ -2,7 +2,7 @@
   "$schema": "https://rork.com/schema/rork.json",
   "apps": [
     {
-      "name": "Bảo Vệ 360",
+      "name": "MovieLegend",
       "path": "expo",
       "framework": "react-native"
     }

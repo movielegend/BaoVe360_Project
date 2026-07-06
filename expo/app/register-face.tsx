@@ -12,9 +12,10 @@ import {
   Dimensions,
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
+import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import MLWatermark from "@/components/MLWatermark";
-import Colors from "@/constants/colors";
+import { Colors, Spacing, Radius, Shadow } from "@/constants/theme";
 import { useRouter } from "expo-router";
 import { useAuth } from "@/providers/AuthProvider";
 import { API } from "@/constants/api";
@@ -247,7 +248,7 @@ export default function RegisterFaceScreen() {
 
   if (!permission.granted) {
     return (
-      <View style={[styles.root, styles.centerFlex]}>
+      <View style={[styles.root, styles.lightRoot, styles.centerFlex]}>
         <Ionicons name="camera-outline" size={64} color={Colors.textMuted} />
         <Text style={styles.permText}>Cần quyền truy cập camera để đăng ký khuôn mặt</Text>
         <TouchableOpacity style={styles.btnPrimary} onPress={requestPermission}>
@@ -261,7 +262,7 @@ export default function RegisterFaceScreen() {
 
   if (mode === "success") {
     return (
-      <View style={[styles.root, styles.centerFlex]}>
+      <View style={[styles.root, styles.lightRoot, styles.centerFlex]}>
         <View style={styles.successRing}>
           <Ionicons name="checkmark" size={52} color="#fff" />
         </View>
@@ -276,7 +277,7 @@ export default function RegisterFaceScreen() {
 
   if (mode === "uploading") {
     return (
-      <View style={[styles.root, styles.centerFlex]}>
+      <View style={[styles.root, styles.lightRoot, styles.centerFlex]}>
         <ActivityIndicator size="large" color={Colors.secondary} />
         <Text style={styles.uploadTitle}>Đang xử lý khuôn mặt...</Text>
         <Text style={styles.uploadSub}>Phân tích 3 góc và lưu dữ liệu, vui lòng đợi</Text>
@@ -288,15 +289,20 @@ export default function RegisterFaceScreen() {
 
   if (mode === "review") {
     return (
-      <View style={styles.root}>
+      <View style={[styles.root, styles.lightRoot]}>
         {/* Header */}
-        <View style={styles.reviewHeader}>
+        <LinearGradient
+          colors={Colors.gradientSecondary}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={styles.reviewHeader}
+        >
           <TouchableOpacity style={styles.iconBtn} onPress={() => setMode("camera")}>
             <Ionicons name="arrow-back" size={22} color="#fff" />
           </TouchableOpacity>
           <Text style={styles.reviewHeaderText}>Xác nhận 3 ảnh</Text>
           <View style={{ width: 38 }} />
-        </View>
+        </LinearGradient>
 
         <ScrollView contentContainerStyle={styles.reviewBody}>
           <Text style={styles.reviewHint}>
@@ -558,6 +564,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#000",
   },
+  lightRoot: {
+    backgroundColor: Colors.background,
+  },
   centerFlex: {
     justifyContent: "center",
     alignItems: "center",
@@ -619,7 +628,7 @@ const styles = StyleSheet.create({
   pillActive: { backgroundColor: Colors.secondary },
   pillDone:   { backgroundColor: Colors.success },
   pillText:   { color: "rgba(255,255,255,0.7)", fontSize: 12, fontWeight: "700" },
-  pillTextActive: { color: Colors.primary },
+  pillTextActive: { color: "#fff" },
 
   // ── Arrow guide ────────────────────────────────────────────────────────────
   arrowBadge: {
@@ -793,12 +802,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 52,
     paddingBottom: 16,
-    backgroundColor: Colors.primary,
     borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
+    borderBottomColor: "rgba(255,255,255,0.15)",
   },
   reviewHeaderText: {
-    color: Colors.text,
+    color: "#fff",
     fontSize: 17,
     fontWeight: "700",
   },
@@ -820,11 +828,12 @@ const styles = StyleSheet.create({
   },
   thumbCard: {
     flex: 1,
-    borderRadius: 14,
+    borderRadius: Radius.md,
     overflow: "hidden",
-    backgroundColor: Colors.surfaceLight,
+    backgroundColor: Colors.card,
     borderWidth: 1,
     borderColor: Colors.border,
+    ...Shadow.sm,
   },
   thumbImg: {
     width: "100%",
@@ -843,7 +852,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 4,
     paddingVertical: 7,
-    backgroundColor: Colors.surfaceLight,
+    backgroundColor: Colors.surface,
   },
   thumbLabel: {
     color: Colors.text,

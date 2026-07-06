@@ -1,24 +1,27 @@
 import { Platform } from "react-native";
 import Constants from "expo-constants";
 
-// Kiểm tra xem có phải chạy trên web (laptop) không
-const isWeb = typeof window !== 'undefined' && window.location.hostname === 'localhost';
 // ======================
 // Bước 1: Khai báo hàm trước
 // ======================
 const getBaseUrl = (): string => {
+  const publicUrl = process.env.EXPO_PUBLIC_API_URL;
+  if (publicUrl) {
+    return publicUrl.endsWith('/api') ? publicUrl : `${publicUrl.replace(/\/$/, '')}/api`;
+  }
+
   if (Platform.OS === "web") {
     return "http://localhost:3001/api";
-  } else {
-    // Dùng IP từ Expo QR Code
-    const expoHost = Constants.expoConfig?.hostUri;
-    if (expoHost) {
-      const ip = expoHost.split(':')[0];
-      return `http://${ip}:3001/api`;
-    }
-    // Fallback IP (thay bằng IP của bạn nếu cần)
-    return "http://192.168.31.112:3001/api";
   }
+
+  const expoHost = Constants.expoConfig?.hostUri;
+  if (expoHost) {
+    const normalizedHost = expoHost.replace(/^https?:\/\//, '');
+    const host = normalizedHost.split(':')[0];
+    return `http://${host}:3001/api`;
+  }
+
+  return "http://localhost:3001/api";
 };
 
 
@@ -96,7 +99,7 @@ export const API = {
     USERS: `${BASE_URL}/users`,
     USER: (id: number) => `${BASE_URL}/users/${id}`,
     APPROVE_USER: (id: number) => `${BASE_URL}/users/${id}/approve`,
-    ASSIGN_LEADER: (id: number) => `${BASE_URL}/users/${id}/leader`,
+    ASSIGN_LEADER: (id: number) => `${BASE_URL}/admin/users/${id}/set-leader`,
     LIST_LEADERS: `${BASE_URL}/leaders`,
     PENDING_REGISTRATIONS: `${BASE_URL}/admin/pending-registrations`,
     APPROVE_REGISTRATION: (id: number) => `${BASE_URL}/admin/pending-registrations/${id}/approve`,
@@ -118,7 +121,11 @@ export const API = {
     SHIFT: (id: number) => `${BASE_URL}/admin/shifts/${id}`,
     CHECKIN_HISTORY: `${BASE_URL}/admin/checkin-history`,
     CHECKIN_DELETE: (id: number) => `${BASE_URL}/admin/checkins/${id}`,
+    AUDIT_LOGS: `${BASE_URL}/admin/audit-logs`,
+    SESSIONS: `${BASE_URL}/admin/sessions`,
+    SESSION_REVOKE: (id: number | string) => `${BASE_URL}/admin/sessions/${id}/revoke`,
   },
+  PUSH_TOKEN: `${BASE_URL}/users/push-token`,
   TASKS: {
     MY_TASKS: (date?: string) => date ? `${BASE_URL}/tasks/my-tasks?date=${date}` : `${BASE_URL}/tasks/my-tasks`,
     DETAIL: (id: number) => `${BASE_URL}/tasks/${id}`,
@@ -138,7 +145,7 @@ export const API = {
     ADMIN_LEADER_KPI: (date?: string) => date ? `${BASE_URL}/admin/tasks/leader-kpi?date=${date}` : `${BASE_URL}/admin/tasks/leader-kpi`,
     ADMIN_LEADER_OVERVIEW: (leaderId: number) => `${BASE_URL}/admin/tasks/leader-overview/${leaderId}`,
     ADMIN_DEPARTMENTS: `${BASE_URL}/admin/departments`,
-    EMPLOYEES: `${BASE_URL}/users/employees`,
+    EMPLOYEES: `${BASE_URL}/admin/employees`,
   },
   LEADER: {
     TEAM: `${BASE_URL}/leader/team`,
@@ -160,6 +167,99 @@ export const API = {
     MY_SHIFTS: (monthYear: string) => `${BASE_URL}/my-shifts/${encodeURIComponent(monthYear)}`,
     CREATE: `${BASE_URL}/shift-assignments`,
     DELETE: (id: number) => `${BASE_URL}/shift-assignments/${id}`,
+  },
+
+  SHIFT_TEMPLATES: {
+    LIST:   `${BASE_URL}/shift-templates`,
+    SYNC:   `${BASE_URL}/shift-templates/sync`,
+    CREATE: `${BASE_URL}/shift-templates`,
+    UPDATE: (id: number) => `${BASE_URL}/shift-templates/${id}`,
+    DELETE: (id: number) => `${BASE_URL}/shift-templates/${id}`,
+  },
+
+  // ── Work Management V2 ─────────────────────────────────────────
+  V2: {
+    DEPARTMENTS: {
+      LIST:    `${BASE_URL}/v2/departments`,
+      CREATE:  `${BASE_URL}/v2/departments`,
+      DETAIL:  (id: number) => `${BASE_URL}/v2/departments/${id}`,
+      UPDATE:  (id: number) => `${BASE_URL}/v2/departments/${id}`,
+      DELETE:  (id: number) => `${BASE_URL}/v2/departments/${id}`,
+      MEMBERS: (id: number) => `${BASE_URL}/v2/departments/${id}/members`,
+      MEMBER:  (id: number, uid: number) => `${BASE_URL}/v2/departments/${id}/members/${uid}`,
+      KPI:     (id: number) => `${BASE_URL}/v2/departments/${id}/kpi`,
+    },
+    WORK: {
+      ITEMS:         `${BASE_URL}/v2/work/items`,
+      ITEM:          (id: number) => `${BASE_URL}/v2/work/items/${id}`,
+      ITEM_ACTION:   (id: number, action: string) => `${BASE_URL}/v2/work/items/${id}/${action}`,
+      SUBTASKS:      (id: number) => `${BASE_URL}/v2/work/items/${id}/subtasks`,
+      CHECKLISTS:    (id: number) => `${BASE_URL}/v2/work/items/${id}/checklists`,
+      CHECKLIST:     (id: number, cid: number) => `${BASE_URL}/v2/work/items/${id}/checklists/${cid}`,
+      CHECKLIST_ITEM:(id: number, cid: number, iid: number) => `${BASE_URL}/v2/work/items/${id}/checklists/${cid}/items/${iid}`,
+      COMMENTS:      (id: number) => `${BASE_URL}/v2/work/items/${id}/comments`,
+      COMMENT:       (id: number, cid: number) => `${BASE_URL}/v2/work/items/${id}/comments/${cid}`,
+      HISTORY:       (id: number) => `${BASE_URL}/v2/work/items/${id}/history`,
+      EXTENSIONS:    (id: number) => `${BASE_URL}/v2/work/items/${id}/extensions`,
+      EXTENSION:     (id: number, eid: number) => `${BASE_URL}/v2/work/items/${id}/extensions/${eid}`,
+      // Phase 2
+      ATTACHMENTS:   (id: number) => `${BASE_URL}/v2/work/items/${id}/attachments`,
+      ATTACHMENT:    (attachId: number) => `${BASE_URL}/v2/work/attachments/${attachId}`,
+      SOP:           (id: number) => `${BASE_URL}/v2/work/items/${id}/sop`,
+      // Phase 3
+      TEMPLATES:     `${BASE_URL}/v2/work/templates`,
+      TEMPLATE:      (id: number) => `${BASE_URL}/v2/work/templates/${id}`,
+      TEMPLATE_APPLY:(id: number) => `${BASE_URL}/v2/work/templates/${id}/apply`,
+      ASSIGNABLE_USERS: `${BASE_URL}/v2/work/assignable-users`,
+    },
+    REQUESTS: {
+      LIST:          `${BASE_URL}/v2/work/requests`,
+      CREATE:        `${BASE_URL}/v2/work/requests`,
+      DETAIL:        (id: number) => `${BASE_URL}/v2/work/requests/${id}`,
+      ACTION:        (id: number, action: string) => `${BASE_URL}/v2/work/requests/${id}/${action}`,
+    },
+    DASHBOARD: {
+      ADMIN:    `${BASE_URL}/v2/work/dashboard/admin`,
+      LEADER:   `${BASE_URL}/v2/work/dashboard/leader`,
+      EMPLOYEE: `${BASE_URL}/v2/work/dashboard/employee`,
+      KANBAN:   `${BASE_URL}/v2/work/dashboard/kanban`,
+      CALENDAR: `${BASE_URL}/v2/work/dashboard/calendar`,
+    },
+    EXPORT: {
+      KPI:   (month: string) => `${BASE_URL}/v2/work/export/kpi?month=${encodeURIComponent(month)}`,
+      ITEMS: (params: { month?: string; status?: string; type?: string; deptId?: number }) => {
+        const qs = new URLSearchParams();
+        if (params.month)  qs.set('month',  params.month);
+        if (params.status) qs.set('status', params.status);
+        if (params.type)   qs.set('type',   params.type);
+        if (params.deptId) qs.set('deptId', String(params.deptId));
+        return `${BASE_URL}/v2/work/export/items?${qs.toString()}`;
+      },
+    },
+    KPI: {
+      DEPARTMENTS: `${BASE_URL}/v2/work/kpi/departments`,
+      DEPARTMENT:  (id: number) => `${BASE_URL}/v2/work/kpi/departments/${id}`,
+      LEADERS:     `${BASE_URL}/v2/work/kpi/leaders`,
+      EMPLOYEES:   `${BASE_URL}/v2/work/kpi/employees`,
+      USER:        (id: number) => `${BASE_URL}/v2/work/kpi/users/${id}`,
+      SUMMARY:     (month: string) => `${BASE_URL}/v2/work/kpi/summary?month=${encodeURIComponent(month)}`,
+    },
+    SALARY_DEDUCTIONS: {
+      LIST:    `${BASE_URL}/v2/salary-deductions`,
+      DETAIL:  (id: number) => `${BASE_URL}/v2/salary-deductions/${id}`,
+      RESPOND: (id: number) => `${BASE_URL}/v2/salary-deductions/${id}/respond`,
+      APPROVE: (id: number) => `${BASE_URL}/v2/salary-deductions/${id}/approve`,
+      REJECT:  (id: number) => `${BASE_URL}/v2/salary-deductions/${id}/reject`,
+    },
+    TIMESHEET: {
+      LIST:     (month: string) => `${BASE_URL}/v2/timesheet?month=${encodeURIComponent(month)}`,
+      USER:     (userId: number, month: string) => `${BASE_URL}/v2/timesheet/user/${userId}?month=${encodeURIComponent(month)}`,
+      GENERATE: `${BASE_URL}/v2/timesheet/generate`,
+      ADJUST:   (id: number) => `${BASE_URL}/v2/timesheet/${id}/adjust`,
+      APPROVE:  `${BASE_URL}/v2/timesheet/approve`,
+      LOCK:     `${BASE_URL}/v2/timesheet/lock`,
+      UNLOCK:   `${BASE_URL}/v2/timesheet/unlock`,
+    },
   },
 };
 
@@ -186,40 +286,3 @@ export const TARGETS = [
   },
 ];
 
-export const MOCK_DATA = {
-  USER: {
-    id: "NV001",
-    name: "Nguyễn Văn An",
-    phone: "0909123456",
-    idCard: "079202001234",
-    role: "Nhân viên bảo vệ",
-    team: "Đội 1 - Khu vực Quận 1",
-    joinDate: "2023-03-15",
-    avatar: null,
-  },
-  TARGET: TARGETS[0],
-  SHIFT: {
-    id: "CA001",
-    name: "Ca đêm",
-    start: "22:00",
-    end: "06:00",
-    date: "2026-05-01",
-    status: "pending" as const,
-  },
-  EQUIPMENT: [
-    { id: "TB001", name: "Bộ đàm Motorola", status: "active" as const, issuedDate: "2026-01-10" },
-    { id: "TB002", name: "Đèn pin siêu sáng", status: "active" as const, issuedDate: "2026-01-10" },
-    { id: "TB003", name: "Áo phản quang", status: "active" as const, issuedDate: "2026-02-01" },
-  ],
-  SALARY: {
-    month: "04/2026",
-    totalHours: 192,
-    normalHours: 160,
-    otHours: 24,
-    nightHours: 8,
-    lateMinutes: 15,
-    earlyMinutes: 0,
-    estimatedSalary: 5280000,
-    targetRate: 25000,
-  },
-};

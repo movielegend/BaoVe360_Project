@@ -1,5 +1,6 @@
 import MLWatermark from "@/components/MLWatermark";
-import Colors from "@/constants/colors";
+import { Colors } from "@/constants/theme";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "@/providers/AuthProvider";
 import { useSharedData } from "@/providers/SharedDataProvider";
 import { useRouter, useFocusEffect } from "expo-router";
@@ -33,6 +34,7 @@ interface ScheduleRequest {
 
 export default function AdminNotificationsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user, isAdmin, isLeader } = useAuth();
   const { notifications, markNotificationRead, clearNotifications } = useSharedData();
   const [pendingRequests, setPendingRequests] = useState<ScheduleRequest[]>([]);
@@ -88,8 +90,14 @@ export default function AdminNotificationsScreen() {
 
   const adminNotes = notifications.filter((n) => n.toUserId === "admin");
 
-  const handlePress = (id: string, route?: string) => {
+  const handlePress = (id: string, route?: string, dbId?: number) => {
     markNotificationRead(id);
+    if (dbId && user?.token) {
+      fetch(API.NOTIFICATIONS.READ(dbId), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${user.token}` },
+      }).catch(() => {});
+    }
     if (route) router.push(route as never);
   };
 
@@ -142,7 +150,7 @@ export default function AdminNotificationsScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
           <ChevronLeft size={24} color={Colors.text} />
         </TouchableOpacity>
@@ -199,7 +207,7 @@ export default function AdminNotificationsScreen() {
           </View>
         ) : (
           adminNotes.map((n) => (
-            <TouchableOpacity key={`note-${n.id}`} style={[styles.card, !n.isRead && styles.cardUnread]} onPress={() => handlePress(n.id, n.route)}>
+            <TouchableOpacity key={`note-${n.id}`} style={[styles.card, !n.isRead && styles.cardUnread]} onPress={() => handlePress(n.id, n.route, n.payload?.dbId as number | undefined)}>
               <View style={styles.iconBox}>{getIcon(n.type)}</View>
               <View style={{ flex: 1, gap: 4 }}>
                 <View style={styles.titleRow}>
@@ -218,16 +226,16 @@ export default function AdminNotificationsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingTop: 52, paddingBottom: 12 },
+  container: { flex: 1, backgroundColor: Colors.background },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 14, backgroundColor: Colors.card, borderBottomWidth: 1, borderBottomColor: Colors.border },
   headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
   backBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.surface, alignItems: "center", justifyContent: "center" },
   list: { padding: 16, paddingBottom: 32 },
-  sectionLabel: { fontSize: 14, fontWeight: "700" as const, color: Colors.textMuted, marginBottom: 8 },
+  sectionLabel: { fontSize: 14, fontWeight: "700" as const, color: Colors.textMuted, marginBottom: 8, marginTop: 4 },
   emptyHint: { color: Colors.textMuted, fontSize: 13, marginBottom: 8 },
-  card: { flexDirection: "row", gap: 12, backgroundColor: Colors.surface, borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
-  cardUnread: { borderColor: Colors.secondary },
-  iconBox: { width: 36, height: 36, borderRadius: 10, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
+  card: { flexDirection: "row", gap: 12, backgroundColor: Colors.card, borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
+  cardUnread: { borderColor: Colors.secondary, backgroundColor: Colors.secondaryLight },
+  iconBox: { width: 36, height: 36, borderRadius: 10, backgroundColor: Colors.surface, alignItems: "center", justifyContent: "center" },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   title: { fontSize: 15, fontWeight: "700" as const, color: Colors.text, flex: 1 },
   message: { fontSize: 13, color: Colors.textMuted },
@@ -240,6 +248,6 @@ const styles = StyleSheet.create({
   btnText: { fontSize: 12, fontWeight: "700" as const },
   empty: { alignItems: "center", padding: 32 },
   emptyText: { color: Colors.textMuted, marginTop: 12 },
-  unauthorized: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: Colors.primary },
+  unauthorized: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: Colors.background },
   unauthorizedText: { color: Colors.danger, fontSize: 16, fontWeight: "700" as const },
 });

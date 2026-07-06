@@ -1,5 +1,6 @@
 import MLWatermark from "@/components/MLWatermark";
-import Colors from "@/constants/colors";
+import { Colors, Spacing, Radius, Shadow } from "@/constants/theme";
+import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
 import React, { useState, useCallback } from "react";
 import {
@@ -129,16 +130,16 @@ export default function AdminTimesheetScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
-      <View style={styles.header}>
+      <LinearGradient colors={Colors.gradientSecondary} style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
-          <ChevronLeft size={24} color={Colors.text} />
+          <ChevronLeft size={24} color={Colors.textInvert} />
         </TouchableOpacity>
         <View>
           <Text style={styles.headerTitle}>Bảng chấm công</Text>
           <Text style={styles.headerSubtitle}>{params.name}</Text>
         </View>
         <View style={{ width: 36 }} />
-      </View>
+      </LinearGradient>
 
       <View style={styles.monthSelector}>
         <TouchableOpacity style={styles.monthBtn} onPress={previousMonth}>
@@ -244,38 +245,40 @@ export default function AdminTimesheetScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
+  container: { flex: 1, backgroundColor: Colors.background },
   header: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 12,
     paddingTop: Platform.OS === "ios" ? 60 : 40,
-    paddingBottom: 12,
+    paddingBottom: 16,
   },
   iconBtn: { padding: 6 },
-  headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
-  headerSubtitle: { fontSize: 13, color: Colors.textMuted, marginTop: 2 },
+  headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.textInvert },
+  headerSubtitle: { fontSize: 13, color: "rgba(255,255,255,0.75)", marginTop: 2 },
   monthSelector: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 16,
-    marginHorizontal: 16,
-    marginBottom: 12,
+    marginHorizontal: Spacing.md,
+    marginTop: Spacing.md,
+    marginBottom: Spacing.sm,
   },
   monthBtn: {
     width: 36,
     height: 36,
-    borderRadius: 10,
-    backgroundColor: Colors.surface,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.card,
     borderWidth: 1,
     borderColor: Colors.border,
     alignItems: "center",
     justifyContent: "center",
+    ...Shadow.xs,
   },
   monthText: { fontSize: 16, fontWeight: "700" as const, color: Colors.text },
-  scroll: { padding: 16, paddingBottom: 32 },
+  scroll: { padding: Spacing.md, paddingBottom: 32 },
   loadingContainer: { padding: 48, alignItems: "center" },
   loadingText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
   weekHeader: { flexDirection: "row", marginBottom: 8 },
@@ -285,7 +288,7 @@ const styles = StyleSheet.create({
     width: "14.28%",
     aspectRatio: 1,
     padding: 4,
-    borderRadius: 10,
+    borderRadius: Radius.sm,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
@@ -307,12 +310,13 @@ const styles = StyleSheet.create({
   emptyContainer: { padding: 32, alignItems: "center" },
   emptyText: { color: Colors.textMuted, marginTop: 12, textAlign: "center" },
   detailCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: 14,
+    backgroundColor: Colors.card,
+    borderRadius: Radius.md,
     padding: 14,
     marginBottom: 10,
     borderWidth: 1,
     borderColor: Colors.border,
+    ...Shadow.sm,
   },
   leaveTitle: { fontSize: 14, fontWeight: "700" as const, color: "#F59E0B", marginBottom: 4 },
   detailHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },

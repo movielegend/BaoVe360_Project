@@ -3,11 +3,13 @@ import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput,
   Modal, Alert, ActivityIndicator, Platform, RefreshControl, Switch,
 } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import { useAuth } from "@/providers/AuthProvider";
 import MLWatermark from "@/components/MLWatermark";
-import Colors from "@/constants/colors";
+import { Colors, Spacing, Radius, Shadow } from "@/constants/theme";
 import { API } from "@/constants/api";
+import { DateField, TimeField } from "@/components/ui/DateTimeField";
 import {
   ArrowLeft, Plus, Trash2, ListTodo, TrendingUp, ChevronRight,
   Calendar, MapPin, Users, X,
@@ -16,7 +18,7 @@ import {
 type Priority = "low" | "normal" | "high" | "urgent";
 type TabType = "list" | "create" | "kpi";
 
-interface Leader { id: number; fullName: string; userCode: string; team?: string; }
+interface Leader { id: number; fullName: string; userCode: string; }
 interface AdminTask {
   id: number; title: string; description: string | null; priority: Priority; status: string; progress: number;
   deadline: string | null; scheduledDate: string | null; locationNote: string | null;
@@ -26,7 +28,7 @@ interface AdminTask {
   childCount: number; completedChildCount: number;
 }
 interface LeaderKpi {
-  leaderId: number; leaderName: string; leaderCode: string; leaderTeam?: string;
+  leaderId: number; leaderName: string; leaderCode: string;
   total: number; completed: number; inProgress: number; notStarted: number; overdue: number; teamSize: number;
 }
 interface DrillDownTask {
@@ -37,7 +39,7 @@ interface DrillDownMember {
   id: number; fullName: string; userCode: string; total: number; completed: number; inProgress: number; overdue: number;
 }
 interface DrillDown {
-  leader: { id: number; fullName: string; userCode: string; team?: string };
+  leader: { id: number; fullName: string; userCode: string };
   tasks: DrillDownTask[];
   team: DrillDownMember[];
 }
@@ -192,12 +194,17 @@ export default function AdminTasksScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
-      <View style={styles.topBar}>
+      <LinearGradient
+        colors={Colors.gradientSecondary}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 0 }}
+        style={styles.topBar}
+      >
         <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
-          <ArrowLeft size={20} color={Colors.text} />
+          <ArrowLeft size={20} color={Colors.textInvert} />
         </TouchableOpacity>
         <Text style={styles.topBarTitle}>Quản lý công việc</Text>
-      </View>
+      </LinearGradient>
 
       <View style={styles.tabRow}>
         {([["list", "Danh sách", ListTodo], ["create", "Tạo mới", Plus], ...(isAdmin ? [["kpi", "KPI", TrendingUp]] : [])] as [TabType, string, any][]).map(([key, label, Icon]) => (
@@ -328,9 +335,6 @@ export default function AdminTasksScreen() {
                   <Text style={[styles.pickerBtnText, !selectedLeader && { color: Colors.textMuted }]}>
                     {selectedLeader ? `${selectedLeader.fullName} (${selectedLeader.userCode})` : "Chọn Leader..."}
                   </Text>
-                  {selectedLeader?.team && (
-                    <Text style={styles.pickerSubText}>Đội: {selectedLeader.team}</Text>
-                  )}
                 </View>
                 <ChevronRight size={16} color={Colors.textMuted} />
               </TouchableOpacity>
@@ -340,29 +344,29 @@ export default function AdminTasksScreen() {
           <View style={styles.formSection}>
             <Text style={styles.formSectionTitle}>THỜI GIAN</Text>
             <FormField label="Ngày thực hiện">
-              <TextInput style={styles.input} placeholder="YYYY-MM-DD" placeholderTextColor={Colors.textMuted} value={scheduledDate} onChangeText={setScheduledDate} />
+              <DateField value={scheduledDate} onChange={setScheduledDate} />
             </FormField>
             <View style={{ flexDirection: "row", gap: 10 }}>
               <View style={{ flex: 1 }}>
                 <FormField label="Bắt đầu ca">
-                  <TextInput style={styles.input} placeholder="08:00" placeholderTextColor={Colors.textMuted} value={startTime} onChangeText={setStartTime} />
+                  <TimeField value={startTime} onChange={setStartTime} />
                 </FormField>
               </View>
               <View style={{ flex: 1 }}>
                 <FormField label="Kết thúc ca">
-                  <TextInput style={styles.input} placeholder="17:00" placeholderTextColor={Colors.textMuted} value={endTime} onChangeText={setEndTime} />
+                  <TimeField value={endTime} onChange={setEndTime} />
                 </FormField>
               </View>
             </View>
             <View style={{ flexDirection: "row", gap: 10 }}>
               <View style={{ flex: 1 }}>
                 <FormField label="Ngày hạn chót">
-                  <TextInput style={styles.input} placeholder="YYYY-MM-DD" placeholderTextColor={Colors.textMuted} value={deadlineDate} onChangeText={setDeadlineDate} />
+                  <DateField value={deadlineDate} onChange={setDeadlineDate} />
                 </FormField>
               </View>
               <View style={{ flex: 1 }}>
                 <FormField label="Giờ hạn chót">
-                  <TextInput style={styles.input} placeholder="17:00" placeholderTextColor={Colors.textMuted} value={deadlineTime} onChangeText={setDeadlineTime} />
+                  <TimeField value={deadlineTime} onChange={setDeadlineTime} />
                 </FormField>
               </View>
             </View>
@@ -415,7 +419,6 @@ export default function AdminTasksScreen() {
                       <Text style={styles.kpiName}>{k.leaderName}</Text>
                       <Text style={styles.kpiCode}>
                         {k.leaderCode}
-                        {k.leaderTeam ? ` · ${k.leaderTeam}` : ""}
                         {` · ${k.teamSize} thành viên`}
                       </Text>
                     </View>
@@ -466,7 +469,6 @@ export default function AdminTasksScreen() {
                       </View>
                       <View>
                         <Text style={[styles.pickerItemText, selectedLeaderId === l.id && { color: Colors.secondary }]}>{l.fullName} ({l.userCode})</Text>
-                        {l.team && <Text style={{ fontSize: 12, color: Colors.textMuted }}>Đội: {l.team}</Text>}
                       </View>
                     </View>
                   </TouchableOpacity>
@@ -484,7 +486,6 @@ export default function AdminTasksScreen() {
             <View style={styles.modalHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.modalTitle}>{drillDown?.leader.fullName || "Đang tải..."}</Text>
-                {drillDown?.leader.team && <Text style={styles.modalSubtitle}>Đội: {drillDown.leader.team}</Text>}
               </View>
               <TouchableOpacity onPress={() => setDrillDown(null)}>
                 <X size={20} color={Colors.textMuted} />
@@ -603,7 +604,7 @@ function KpiStat({ label, value, color }: { label: string; value: number; color:
 
 function MiniStat({ label, value, color }: { label: string; value: number; color: string }) {
   return (
-    <View style={{ flex: 1, alignItems: "center", backgroundColor: Colors.surfaceLight, borderRadius: 6, paddingVertical: 5 }}>
+    <View style={{ flex: 1, alignItems: "center", backgroundColor: Colors.surface, borderRadius: 6, paddingVertical: 5 }}>
       <Text style={{ fontSize: 14, fontWeight: "800" as const, color }}>{value}</Text>
       <Text style={{ fontSize: 9, color: Colors.textMuted, textAlign: "center" as const }}>{label}</Text>
     </View>
@@ -611,17 +612,17 @@ function MiniStat({ label, value, color }: { label: string; value: number; color
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  topBar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingTop: Platform.OS === "ios" ? 52 : 16, paddingBottom: 12, gap: 8, backgroundColor: Colors.surface, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  container: { flex: 1, backgroundColor: Colors.background },
+  topBar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingTop: Platform.OS === "ios" ? 52 : 16, paddingBottom: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: Colors.border },
   backBtn: { padding: 6 },
-  topBarTitle: { flex: 1, fontSize: 18, fontWeight: "800" as const, color: Colors.text },
-  tabRow: { flexDirection: "row", backgroundColor: Colors.surface, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  topBarTitle: { flex: 1, fontSize: 18, fontWeight: "800" as const, color: Colors.textInvert },
+  tabRow: { flexDirection: "row", backgroundColor: Colors.card, borderBottomWidth: 1, borderBottomColor: Colors.border },
   tab: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 12 },
   tabActive: { borderBottomWidth: 2, borderBottomColor: Colors.secondary },
   tabText: { fontSize: 13, color: Colors.textMuted, fontWeight: "600" as const },
   tabTextActive: { color: Colors.secondary },
   filterRow: { paddingHorizontal: 12, paddingVertical: 10, gap: 8 },
-  filterChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border },
+  filterChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: Colors.card, borderWidth: 1, borderColor: Colors.border },
   filterChipActive: { backgroundColor: Colors.secondary + "22", borderColor: Colors.secondary },
   filterChipText: { fontSize: 12, color: Colors.textMuted, fontWeight: "600" as const },
   filterChipTextActive: { color: Colors.secondary },
@@ -629,7 +630,7 @@ const styles = StyleSheet.create({
   list: { padding: 12, gap: 10, paddingBottom: 24 },
   empty: { alignItems: "center", gap: 10, paddingTop: 60 },
   emptyText: { fontSize: 15, color: Colors.textMuted },
-  taskCard: { flexDirection: "row", backgroundColor: Colors.surface, borderRadius: 14, borderWidth: 1, borderColor: Colors.border, overflow: "hidden" },
+  taskCard: { flexDirection: "row", backgroundColor: Colors.card, borderRadius: 14, borderWidth: 1, borderColor: Colors.border, overflow: "hidden", ...Shadow.sm },
   priorityBar: { width: 4 },
   taskCardBody: { flex: 1, padding: 12, gap: 6 },
   taskCardHeader: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
@@ -645,16 +646,16 @@ const styles = StyleSheet.create({
   priorityChipText: { fontSize: 11, fontWeight: "700" as const },
   // Form
   formScroll: { padding: 16, gap: 16, paddingBottom: 40 },
-  formSection: { backgroundColor: Colors.surface, borderRadius: 16, padding: 16, gap: 14, borderWidth: 1, borderColor: Colors.border },
+  formSection: { backgroundColor: Colors.card, borderRadius: 16, padding: 16, gap: 14, borderWidth: 1, borderColor: Colors.border, ...Shadow.sm },
   formSectionTitle: { fontSize: 11, fontWeight: "700" as const, color: Colors.textMuted, textTransform: "uppercase" as const, letterSpacing: 0.8, marginBottom: -4 },
   formHint: { fontSize: 12, color: Colors.textMuted, lineHeight: 18, marginTop: -6 },
   formField: { gap: 6 },
   formFieldLabel: { fontSize: 13, color: Colors.textMuted, fontWeight: "600" as const },
-  input: { backgroundColor: Colors.surfaceLight, borderRadius: 10, padding: 12, color: Colors.text, borderWidth: 1, borderColor: Colors.border, fontSize: 15 },
+  input: { backgroundColor: Colors.surface, borderRadius: 10, padding: 12, color: Colors.text, borderWidth: 1, borderColor: Colors.border, fontSize: 15 },
   priorityRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
-  priorityBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.surfaceLight },
+  priorityBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.surface },
   priorityBtnText: { fontSize: 13, color: Colors.textMuted, fontWeight: "600" as const },
-  pickerBtn: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: Colors.surfaceLight, borderRadius: 10, padding: 12, borderWidth: 1, borderColor: Colors.border, gap: 8 },
+  pickerBtn: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: Colors.surface, borderRadius: 10, padding: 12, borderWidth: 1, borderColor: Colors.border, gap: 8 },
   pickerBtnText: { fontSize: 15, color: Colors.text },
   pickerSubText: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
   switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 4 },
@@ -662,7 +663,7 @@ const styles = StyleSheet.create({
   submitBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: Colors.secondary, borderRadius: 14, paddingVertical: 16, marginTop: 4 },
   submitBtnText: { color: "#fff", fontSize: 16, fontWeight: "800" as const },
   // KPI
-  kpiCard: { backgroundColor: Colors.surface, borderRadius: 16, padding: 16, gap: 10, borderWidth: 1, borderColor: Colors.border },
+  kpiCard: { backgroundColor: Colors.card, borderRadius: 16, padding: 16, gap: 10, borderWidth: 1, borderColor: Colors.border, ...Shadow.sm },
   kpiHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
   kpiAvatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: Colors.secondary + "33", alignItems: "center", justifyContent: "center" },
   kpiAvatarText: { fontSize: 18, fontWeight: "800" as const, color: Colors.secondary },
@@ -671,12 +672,12 @@ const styles = StyleSheet.create({
   rateChip: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 12 },
   rateText: { fontSize: 15, fontWeight: "800" as const },
   kpiStats: { flexDirection: "row", gap: 6 },
-  kpiStatBox: { flex: 1, alignItems: "center", backgroundColor: Colors.surfaceLight, borderRadius: 10, paddingVertical: 8 },
+  kpiStatBox: { flex: 1, alignItems: "center", backgroundColor: Colors.surface, borderRadius: 10, paddingVertical: 8 },
   kpiStatValue: { fontSize: 18, fontWeight: "800" as const },
   kpiStatLabel: { fontSize: 9, color: Colors.textMuted, textAlign: "center" as const },
   // Modals
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "flex-end" },
-  modalSheet: { backgroundColor: Colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "70%", paddingBottom: Platform.OS === "ios" ? 34 : 16 },
+  modalSheet: { backgroundColor: Colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "70%", paddingBottom: Platform.OS === "ios" ? 34 : 16 },
   modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderBottomWidth: 1, borderBottomColor: Colors.border, gap: 10 },
   modalTitle: { fontSize: 17, fontWeight: "700" as const, color: Colors.text },
   modalSubtitle: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
@@ -687,6 +688,6 @@ const styles = StyleSheet.create({
   miniAvatarText: { fontSize: 14, fontWeight: "700" as const, color: Colors.secondary },
   // Drill-down
   drillSection: { fontSize: 11, fontWeight: "700" as const, color: Colors.textMuted, textTransform: "uppercase" as const, letterSpacing: 0.8, marginBottom: 8 },
-  drillTaskCard: { flexDirection: "row", backgroundColor: Colors.surfaceLight, borderRadius: 10, borderWidth: 1, borderColor: Colors.border, overflow: "hidden", marginBottom: 8 },
-  drillMemberCard: { backgroundColor: Colors.surfaceLight, borderRadius: 10, padding: 10, borderWidth: 1, borderColor: Colors.border, marginBottom: 8 },
+  drillTaskCard: { flexDirection: "row", backgroundColor: Colors.surface, borderRadius: 10, borderWidth: 1, borderColor: Colors.border, overflow: "hidden", marginBottom: 8 },
+  drillMemberCard: { backgroundColor: Colors.surface, borderRadius: 10, padding: 10, borderWidth: 1, borderColor: Colors.border, marginBottom: 8 },
 });

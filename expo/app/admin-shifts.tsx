@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,12 +10,14 @@ import {
   FlatList,
   SafeAreaView,
   RefreshControl,
+  Modal,
   Platform
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import { LinearGradient } from 'expo-linear-gradient';
 import MLWatermark from "@/components/MLWatermark";
-import Colors from '@/constants/colors';
+import { Colors, Spacing, Radius, Shadow } from '@/constants/theme';
 import { API } from '@/constants/api';
 import { useAuth } from '@/providers/AuthProvider';
 
@@ -25,7 +27,6 @@ interface User {
   phone: string;
   userCode: string;
   role: 'admin' | 'leader' | 'employee';
-  team?: string;
 }
 
 interface ShiftTemplate {
@@ -34,7 +35,6 @@ interface ShiftTemplate {
   startTime: string;
   endTime: string;
   isNightShift: boolean;
-  color: string;
 }
 
 interface ShiftAssignment {
@@ -50,17 +50,19 @@ interface ShiftAssignment {
   overtimeHours?: number;
 }
 
-const SHIFT_TEMPLATES: ShiftTemplate[] = [
-  { id: 1, name: 'Ca sáng', startTime: '06:00', endTime: '14:00', isNightShift: false, color: '#2563EB' },
-  { id: 2, name: 'Ca chiều', startTime: '14:00', endTime: '22:00', isNightShift: false, color: '#2196F3' },
-  { id: 3, name: 'Ca đêm', startTime: '22:00', endTime: '06:00', isNightShift: true, color: '#FF6B35' },
-];
+// Colors are a frontend-only display concern — the backend stores no color column,
+// so each template's swatch is derived deterministically from its id.
+const SHIFT_COLOR_PALETTE = ['#4F46E5', '#2196F3', '#FF6B35', '#059669', '#D97706', '#DB2777', '#7C3AED', '#0EA5E9'];
+function colorForTemplate(id: number) {
+  return SHIFT_COLOR_PALETTE[id % SHIFT_COLOR_PALETTE.length];
+}
 
-const OVERTIME_OPTIONS = [0, 1, 2, 3, 4, 5];
+const MAX_OVERTIME = 5;
 
 export default function AdminShiftAssignmentScreen() {
   const { user, isAdmin, isLeader } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
+  const [templates, setTemplates] = useState<ShiftTemplate[]>([]);
   const [assignments, setAssignments] = useState<ShiftAssignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -69,6 +71,7 @@ export default function AdminShiftAssignmentScreen() {
   const [userShiftSelections, setUserShiftSelections] = useState<Record<number, number>>({});
   const [userOvertimeSelections, setUserOvertimeSelections] = useState<Record<number, number>>({});
   const [refreshing, setRefreshing] = useState(false);
+  const [pickerForUserId, setPickerForUserId] = useState<number | null>(null);
 
   const months = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
   const currentYear = new Date().getFullYear();
@@ -80,26 +83,30 @@ export default function AdminShiftAssignmentScreen() {
     setSelectedYear(String(now.getFullYear()));
   }, []);
 
-  useEffect(() => {
-    if (selectedMonth && selectedYear) {
-      loadData();
-    }
-  }, [selectedMonth, selectedYear]);
+  useFocusEffect(
+    useCallback(() => {
+      if (selectedMonth && selectedYear) {
+        loadData();
+      }
+    }, [selectedMonth, selectedYear])
+  );
 
   const loadData = async () => {
     try {
       setLoading(true);
       const monthYear = `${selectedMonth}/${selectedYear}`;
-      
-      const usersRes = await fetch(API.ADMIN.USERS, { 
-        headers: { "Authorization": `Bearer ${user?.token}` } 
-      });
-      
+
+      const [usersRes, templatesRes, assignmentsRes] = await Promise.all([
+        fetch(API.ADMIN.USERS, { headers: { "Authorization": `Bearer ${user?.token}` } }),
+        fetch(API.SHIFT_TEMPLATES.LIST, { headers: { "Authorization": `Bearer ${user?.token}` } }),
+        fetch(API.SHIFT_ASSIGNMENTS.LIST(monthYear), { headers: { "Authorization": `Bearer ${user?.token}` } }),
+      ]);
+
       if (usersRes.ok) {
         const usersData = await usersRes.json();
         const employees = usersData.filter((u: User) => u.role === 'employee' || u.role === 'leader');
         setUsers(employees);
-        
+
         const shiftSelections: Record<number, number> = {};
         const overtimeSelections: Record<number, number> = {};
         employees.forEach((u: User) => {
@@ -109,14 +116,14 @@ export default function AdminShiftAssignmentScreen() {
         setUserShiftSelections(shiftSelections);
         setUserOvertimeSelections(overtimeSelections);
       }
-      
-      const assignmentsRes = await fetch(API.SHIFT_ASSIGNMENTS.LIST(monthYear), { 
-        headers: { "Authorization": `Bearer ${user?.token}` } 
-      });
-      
+
+      if (templatesRes.ok) {
+        setTemplates(await templatesRes.json());
+      }
+
       if (assignmentsRes.ok) {
         const data = await assignmentsRes.json();
-        
+
         const monthlyAssignments: ShiftAssignment[] = data.map((s: any) => ({
           id: s.id,
           userId: s.userId,
@@ -129,9 +136,9 @@ export default function AdminShiftAssignmentScreen() {
           endTime: s.endTime,
           overtimeHours: s.overtimeHours || 0
         }));
-        
+
         setAssignments(monthlyAssignments);
-        
+
         const shiftSelections: Record<number, number> = {};
         const overtimeSelections: Record<number, number> = {};
         monthlyAssignments.forEach((a: ShiftAssignment) => {
@@ -153,7 +160,7 @@ export default function AdminShiftAssignmentScreen() {
   };
 
   const getShiftTemplateById = (id: number): ShiftTemplate | undefined => {
-    return SHIFT_TEMPLATES.find(t => t.id === id);
+    return templates.find(t => t.id === id);
   };
 
   const onRefresh = () => {
@@ -161,30 +168,11 @@ export default function AdminShiftAssignmentScreen() {
     loadData();
   };
 
-  const syncShiftTemplates = async () => {
-    try {
-      const res = await fetch(`${API.BASE_URL}/shift-templates/sync`, {
-        method: 'POST',
-        headers: { "Authorization": `Bearer ${user?.token}` }
-      });
-      
-      if (res.ok) {
-        Alert.alert('Thành công', 'Đã đồng bộ giờ ca làm thành công! Vui lòng lưu phân ca lại một lần nữa.');
-        loadData();
-      } else {
-        Alert.alert('Lỗi', 'Không thể đồng bộ giờ ca làm');
-      }
-    } catch (error) {
-      console.error('Error syncing shift templates:', error);
-      Alert.alert('Lỗi', 'Đã xảy ra lỗi: ' + (error as any)?.message);
-    }
-  };
-
   const saveAssignments = async () => {
     try {
       setSaving(true);
       const monthYear = `${selectedMonth}/${selectedYear}`;
-      
+
       const assignmentsList = Object.entries(userShiftSelections)
         .filter(([_, templateId]) => templateId > 0)
         .map(([userId, templateId]) => ({
@@ -193,12 +181,12 @@ export default function AdminShiftAssignmentScreen() {
           targetId: null,
           overtimeHours: userOvertimeSelections[parseInt(userId, 10)] || 0
         }));
-      
+
       if (assignmentsList.length === 0) {
         Alert.alert('Thông báo', 'Vui lòng chọn ca làm cho ít nhất 1 nhân viên');
         return;
       }
-      
+
       const res = await fetch(API.SHIFT_ASSIGNMENTS.CREATE, {
         method: 'POST',
         headers: {
@@ -207,9 +195,7 @@ export default function AdminShiftAssignmentScreen() {
         },
         body: JSON.stringify({ assignments: assignmentsList, monthYear })
       });
-      
-      console.log('Save assignments response status:', res.status);
-      
+
       if (res.ok) {
         const data = await res.json();
         Alert.alert('Thành công', data.message);
@@ -233,86 +219,60 @@ export default function AdminShiftAssignmentScreen() {
     }
   };
 
-  const getShiftColor = (templateId: number) => {
-    const template = getShiftTemplateById(templateId);
-    return template?.color || Colors.secondary;
+  const adjustOvertime = (userId: number, delta: number) => {
+    setUserOvertimeSelections(prev => {
+      const next = Math.max(0, Math.min(MAX_OVERTIME, (prev[userId] || 0) + delta));
+      return { ...prev, [userId]: next };
+    });
   };
+
+  const pickerForUser = users.find(u => u.id === pickerForUserId) || null;
 
   const renderUserItem = ({ item }: { item: User }) => {
     const selectedTemplateId = userShiftSelections[item.id] || 0;
     const selectedTemplate = getShiftTemplateById(selectedTemplateId);
     const selectedOvertime = userOvertimeSelections[item.id] || 0;
-    
+    const color = selectedTemplate ? colorForTemplate(selectedTemplate.id) : Colors.textMuted;
+
     return (
-      <View style={styles.userCard}>
-        <View style={styles.userHeader}>
-          <Text style={styles.userName}>{item.fullName}</Text>
-        </View>
-        
-        <View style={styles.shiftSection}>
-          <Text style={styles.sectionLabel}>Chọn ca làm</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.shiftOptions}>
-            {SHIFT_TEMPLATES.map(template => (
-              <TouchableOpacity
-                key={template.id}
-                style={[
-                styles.shiftOption,
-                selectedTemplateId === template.id && {
-                  borderColor: template.color,
-                  backgroundColor: template.color + '20'
-                }
-              ]}
-                onPress={() => {
-                  setUserShiftSelections(prev => ({
-                    ...prev,
-                    [item.id]: selectedTemplateId === template.id ? 0 : template.id
-                  }));
-                }}
-              >
-                <Text style={[
-                  styles.shiftOptionText,
-                  selectedTemplateId === template.id && { color: template.color }
-                ]}>
-                  {template.name}
-                </Text>
-                <Text style={[
-                  styles.shiftOptionTime,
-                  selectedTemplateId === template.id && { color: template.color }
-                ]}>
-                  {template.startTime} - {template.endTime}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        </View>
+      <View style={styles.userRow}>
+        <Text style={styles.userName} numberOfLines={1}>{item.fullName}</Text>
+
+        <TouchableOpacity
+          style={[styles.shiftPill, selectedTemplate && { borderColor: color, backgroundColor: color + '15' }]}
+          onPress={() => setPickerForUserId(item.id)}
+        >
+          {selectedTemplate ? (
+            <>
+              <View style={[styles.pillDot, { backgroundColor: color }]} />
+              <Text style={[styles.shiftPillText, { color }]} numberOfLines={1}>
+                {selectedTemplate.name} · {selectedTemplate.startTime.slice(0, 5)}-{selectedTemplate.endTime.slice(0, 5)}
+              </Text>
+            </>
+          ) : (
+            <Text style={styles.shiftPillPlaceholder}>Chưa chọn ca</Text>
+          )}
+        </TouchableOpacity>
 
         {selectedTemplateId > 0 && (
-          <View style={styles.overtimeSection}>
-            <Text style={styles.sectionLabel}>Tăng ca (giờ)</Text>
-            <View style={styles.overtimeOptions}>
-              {OVERTIME_OPTIONS.map(hours => (
-                <TouchableOpacity
-                  key={hours}
-                  style={[
-                    styles.overtimeOption,
-                    selectedOvertime === hours && styles.overtimeOptionActive
-                  ]}
-                  onPress={() => {
-                    setUserOvertimeSelections(prev => ({
-                      ...prev,
-                      [item.id]: hours
-                    }));
-                  }}
-                >
-                  <Text style={[
-                    styles.overtimeOptionText,
-                    selectedOvertime === hours && styles.overtimeOptionTextActive
-                  ]}>
-                    {hours}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+          <View style={styles.otStepper}>
+            <TouchableOpacity
+              style={styles.otBtn}
+              onPress={() => adjustOvertime(item.id, -1)}
+              disabled={selectedOvertime <= 0}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text style={[styles.otBtnText, selectedOvertime <= 0 && styles.otBtnTextDisabled]}>−</Text>
+            </TouchableOpacity>
+            <Text style={styles.otValue}>{selectedOvertime}h</Text>
+            <TouchableOpacity
+              style={styles.otBtn}
+              onPress={() => adjustOvertime(item.id, 1)}
+              disabled={selectedOvertime >= MAX_OVERTIME}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text style={[styles.otBtnText, selectedOvertime >= MAX_OVERTIME && styles.otBtnTextDisabled]}>+</Text>
+            </TouchableOpacity>
           </View>
         )}
       </View>
@@ -340,22 +300,22 @@ export default function AdminShiftAssignmentScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <MLWatermark />
-      <View style={styles.header}>
+      <LinearGradient colors={Colors.gradientSecondary} style={styles.header}>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={24} color={Colors.text} />
+          <Ionicons name="arrow-back" size={24} color={Colors.textInvert} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Phân ca làm</Text>
-        <TouchableOpacity style={styles.syncButton} onPress={syncShiftTemplates}>
-          <Ionicons name="refresh" size={20} color="#fff" />
+        <TouchableOpacity style={styles.syncButton} onPress={() => router.push('/admin-shift-templates' as any)}>
+          <Ionicons name="settings-outline" size={20} color="#fff" />
         </TouchableOpacity>
-      </View>
+      </LinearGradient>
 
       <View style={styles.monthSelector}>
         <View style={styles.pickerContainer}>
           <Text style={styles.pickerLabel}>Tháng</Text>
-          <ScrollView 
-            horizontal 
-            showsHorizontalScrollIndicator={false} 
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
             style={styles.pickerScroll}
             contentContainerStyle={styles.pickerContent}
           >
@@ -378,12 +338,12 @@ export default function AdminShiftAssignmentScreen() {
             ))}
           </ScrollView>
         </View>
-        
+
         <View style={styles.pickerContainer}>
           <Text style={styles.pickerLabel}>Năm</Text>
-          <ScrollView 
-            horizontal 
-            showsHorizontalScrollIndicator={false} 
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
             style={styles.pickerScroll}
             contentContainerStyle={styles.pickerContent}
           >
@@ -425,7 +385,7 @@ export default function AdminShiftAssignmentScreen() {
       />
 
       <View style={styles.footer}>
-        <TouchableOpacity 
+        <TouchableOpacity
           style={[styles.saveButton, saving && styles.saveButtonDisabled]}
           onPress={saveAssignments}
           disabled={saving}
@@ -440,131 +400,163 @@ export default function AdminShiftAssignmentScreen() {
           )}
         </TouchableOpacity>
       </View>
+
+      {/* Shift picker — one shared bottom sheet, opened per-employee */}
+      <Modal visible={pickerForUserId !== null} animationType="slide" transparent onRequestClose={() => setPickerForUserId(null)}>
+        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setPickerForUserId(null)}>
+          <View style={styles.pickerSheet} onStartShouldSetResponder={() => true}>
+            <Text style={styles.pickerSheetTitle}>
+              Chọn ca cho {pickerForUser?.fullName ?? ''}
+            </Text>
+            <ScrollView style={{ maxHeight: 360 }}>
+              <TouchableOpacity
+                style={styles.pickerRow}
+                onPress={() => {
+                  if (pickerForUserId !== null) {
+                    setUserShiftSelections(prev => ({ ...prev, [pickerForUserId]: 0 }));
+                  }
+                  setPickerForUserId(null);
+                }}
+              >
+                <View style={[styles.pillDot, { backgroundColor: Colors.textMuted }]} />
+                <Text style={styles.pickerRowText}>Chưa chọn ca</Text>
+              </TouchableOpacity>
+              {templates.map(template => (
+                <TouchableOpacity
+                  key={template.id}
+                  style={styles.pickerRow}
+                  onPress={() => {
+                    if (pickerForUserId !== null) {
+                      setUserShiftSelections(prev => ({ ...prev, [pickerForUserId]: template.id }));
+                    }
+                    setPickerForUserId(null);
+                  }}
+                >
+                  <View style={[styles.pillDot, { backgroundColor: colorForTemplate(template.id) }]} />
+                  <Text style={styles.pickerRowText}>{template.name}</Text>
+                  <Text style={styles.pickerRowTime}>{template.startTime.slice(0, 5)} - {template.endTime.slice(0, 5)}</Text>
+                </TouchableOpacity>
+              ))}
+              {templates.length === 0 && (
+                <Text style={styles.pickerEmptyText}>Chưa có loại ca nào. Vào "Quản lý loại ca" để tạo.</Text>
+              )}
+            </ScrollView>
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.primary },
+  container: { flex: 1, backgroundColor: Colors.background },
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.background },
   loadingText: { marginTop: 12, color: Colors.textMuted, fontSize: 15 },
-  unauthorized: { flex: 1, backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center' },
+  unauthorized: { flex: 1, backgroundColor: Colors.background, alignItems: 'center', justifyContent: 'center' },
   unauthorizedText: { color: Colors.danger, marginTop: 12, fontSize: 16 },
-  
+
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    paddingHorizontal: Spacing.md,
     paddingTop: Platform.OS === 'ios' ? 0 : 20,
     paddingBottom: 12,
-    backgroundColor: Colors.primary
   },
   backButton: { width: 40, height: 40, justifyContent: 'center', alignItems: 'center' },
-  syncButton: { 
-    width: 40, 
-    height: 40, 
-    justifyContent: 'center', 
+  syncButton: {
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: Colors.accent,
-    borderRadius: 10
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    borderRadius: Radius.sm
   },
-  headerTitle: { fontSize: 18, fontWeight: '800', color: Colors.text },
-  
+  headerTitle: { fontSize: 18, fontWeight: '800', color: Colors.textInvert },
+
   monthSelector: {
-    backgroundColor: Colors.surface,
-    paddingHorizontal: 16,
+    backgroundColor: Colors.card,
+    paddingHorizontal: Spacing.md,
     paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: Colors.border
   },
-  pickerContainer: { marginBottom: 8 },
-  pickerLabel: { fontSize: 13, color: Colors.textMuted, marginBottom: 8, fontWeight: '600' },
+  pickerContainer: { marginBottom: Spacing.sm },
+  pickerLabel: { fontSize: 13, color: Colors.textMuted, marginBottom: Spacing.sm, fontWeight: '600' },
   pickerScroll: { flexGrow: 0 },
-  pickerContent: { gap: 8 },
+  pickerContent: { gap: Spacing.sm },
   pickerItem: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    backgroundColor: Colors.surfaceLight,
-    borderRadius: 20,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.full,
     borderWidth: 2,
     borderColor: Colors.border
   },
-  pickerItemActive: { 
-    backgroundColor: 'rgba(37,99,235,0.1)', 
-    borderColor: Colors.secondary 
+  pickerItemActive: {
+    backgroundColor: Colors.secondaryLight,
+    borderColor: Colors.secondary
   },
   pickerItemText: { fontSize: 15, color: Colors.textMuted, fontWeight: '500' },
   pickerItemTextActive: { color: Colors.secondary, fontWeight: '700' },
-  
+
   summary: {
-    paddingHorizontal: 16,
+    paddingHorizontal: Spacing.md,
     paddingVertical: 10,
-    backgroundColor: 'rgba(37,99,235,0.1)'
+    backgroundColor: Colors.secondaryLight
   },
   summaryText: { fontSize: 14, color: Colors.secondary, fontWeight: '600' },
-  
-  list: { padding: 16, paddingBottom: 100 },
-  userCard: {
-    backgroundColor: Colors.surface,
-    padding: 16,
-    borderRadius: 16,
-    marginBottom: 12,
+
+  list: { padding: Spacing.md, paddingBottom: 100, gap: Spacing.sm },
+
+  // Compact single-row-per-employee layout (replaces the old multi-tier card)
+  userRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    backgroundColor: Colors.card,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.lg,
     borderWidth: 1,
-    borderColor: Colors.border
+    borderColor: Colors.border,
+    ...Shadow.xs,
   },
-  userHeader: {
-    marginBottom: 12
-  },
-  userName: { fontSize: 16, fontWeight: '800', color: Colors.text },
-  userCode: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
-  sectionLabel: { fontSize: 13, color: Colors.textMuted, marginBottom: 8, fontWeight: '600' },
-  shiftSection: {
-    marginBottom: 12
-  },
-  shiftOptions: { flexDirection: 'row', gap: 8 },
-  shiftOption: {
+  userName: { flex: 1, fontSize: 14, fontWeight: '700', color: Colors.text },
+
+  shiftPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: 190,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: Colors.surfaceLight,
-    borderWidth: 2,
+    borderRadius: Radius.full,
+    borderWidth: 1.5,
     borderColor: Colors.border,
-    minWidth: 95,
-    alignItems: 'center'
+    backgroundColor: Colors.surface,
   },
-  shiftOptionText: { fontSize: 12, color: Colors.textMuted, fontWeight: '700' },
-  shiftOptionTime: { fontSize: 10, color: Colors.textMuted, marginTop: 2 },
-  overtimeSection: {
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border
+  pillDot: { width: 8, height: 8, borderRadius: 4 },
+  shiftPillText: { fontSize: 12, fontWeight: '700' },
+  shiftPillPlaceholder: { fontSize: 12, color: Colors.textMuted, fontWeight: '600' },
+
+  otStepper: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  otBtn: {
+    width: 26, height: 26, borderRadius: 13,
+    backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border,
+    justifyContent: 'center', alignItems: 'center',
   },
-  overtimeOptions: { flexDirection: 'row', gap: 8 },
-  overtimeOption: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: Colors.surfaceLight,
-    borderWidth: 2,
-    borderColor: Colors.border,
-    justifyContent: 'center',
-    alignItems: 'center'
-  },
-  overtimeOptionActive: {
-    borderColor: Colors.secondary,
-    backgroundColor: 'rgba(37,99,235,0.1)'
-  },
-  overtimeOptionText: { fontSize: 15, color: Colors.textMuted, fontWeight: '700' },
-  overtimeOptionTextActive: { color: Colors.secondary, fontWeight: '800' },
-  
+  otBtnText: { fontSize: 15, fontWeight: '800', color: Colors.secondary, lineHeight: 18 },
+  otBtnTextDisabled: { color: Colors.textDisabled },
+  otValue: { fontSize: 12, fontWeight: '700', color: Colors.text, minWidth: 26, textAlign: 'center' },
+
   footer: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    padding: 16,
-    backgroundColor: Colors.surface,
+    padding: Spacing.md,
+    backgroundColor: Colors.card,
     borderTopWidth: 1,
     borderTopColor: Colors.border
   },
@@ -574,9 +566,31 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: Colors.secondary,
     paddingVertical: 14,
-    borderRadius: 12,
-    gap: 8
+    borderRadius: Radius.md,
+    gap: Spacing.sm
   },
-  saveButtonDisabled: { backgroundColor: '#555' },
-  saveButtonText: { color: '#fff', fontSize: 16, fontWeight: '700' }
+  saveButtonDisabled: { backgroundColor: Colors.textMuted },
+  saveButtonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+
+  // Shift picker bottom sheet
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
+  pickerSheet: {
+    backgroundColor: Colors.card,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: Spacing.md,
+    paddingBottom: Spacing.lg,
+  },
+  pickerSheetTitle: { fontSize: 15, fontWeight: '800', color: Colors.text, marginBottom: Spacing.sm },
+  pickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.divider,
+  },
+  pickerRowText: { flex: 1, fontSize: 14, fontWeight: '600', color: Colors.text },
+  pickerRowTime: { fontSize: 12, color: Colors.textMuted },
+  pickerEmptyText: { fontSize: 13, color: Colors.textMuted, textAlign: 'center', paddingVertical: 20 },
 });

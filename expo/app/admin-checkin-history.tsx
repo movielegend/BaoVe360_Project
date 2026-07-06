@@ -1,5 +1,7 @@
 import MLWatermark from "@/components/MLWatermark";
-import Colors from "@/constants/colors";
+import { Colors } from "@/constants/theme";
+import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter, useFocusEffect } from "expo-router";
 import React, { useState, useCallback, useMemo } from "react";
@@ -30,7 +32,7 @@ import {
 import { API } from "@/constants/api";
 import { useNotification } from "@/providers/NotificationProvider";
 import TapImage from "@/components/TapImage";
-import { formatVietnamTime, getPreferredCheckInImageUri, getPreferredCheckInPhotoUri } from "@/utils/helpers";
+import { formatVietnamTime, getCheckinImageUri } from "@/utils/helpers";
 
 interface CheckInRecord {
   id: number;
@@ -59,6 +61,7 @@ interface EmployeeFromAPI {
 
 export default function AdminCheckinHistoryScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user, isAdmin } = useAuth();
   const { showNotification } = useNotification();
   
@@ -96,8 +99,9 @@ export default function AdminCheckinHistoryScreen() {
       console.log("📥 Check-in history response ok:", historyRes.ok, "status:", historyRes.status);
       if (historyRes.ok) {
         const data = await historyRes.json();
-        console.log("✅ Check-in history received:", data.length);
-        setHistory(data);
+        const arr = Array.isArray(data) ? data : (data?.records ?? data?.data ?? data?.history ?? []);
+        console.log("✅ Check-in history received:", arr.length);
+        setHistory(arr);
       }
       
     } catch (e) {
@@ -116,7 +120,7 @@ export default function AdminCheckinHistoryScreen() {
   );
 
   const filteredHistory = useMemo(() => {
-    let filtered = [...history];
+    let filtered = Array.isArray(history) ? [...history] : [];
     if (selectedEmployeeId) {
       filtered = filtered.filter(h => h.userId === selectedEmployeeId);
     }
@@ -171,17 +175,22 @@ export default function AdminCheckinHistoryScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
-      <View style={styles.header}>
+      <LinearGradient
+        colors={[Colors.secondary, Colors.secondaryDark]}
+        style={[styles.header, { paddingTop: insets.top + 12 }]}
+        start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+      >
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
-          <ChevronLeft size={24} color={Colors.text} />
+          <ChevronLeft size={24} color="#fff" />
         </TouchableOpacity>
-        <View>
+        <View style={styles.headerCenter}>
+          <Clock size={20} color="rgba(255,255,255,0.85)" />
           <Text style={styles.headerTitle}>Lịch sử chấm công</Text>
         </View>
         <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}>
-          <Home size={24} color={Colors.text} />
+          <Home size={24} color="#fff" />
         </TouchableOpacity>
-      </View>
+      </LinearGradient>
 
       <View style={styles.searchSection}>
         <View style={styles.searchInputWrapper}>
@@ -257,9 +266,9 @@ export default function AdminCheckinHistoryScreen() {
                 </View>
                 {records.map((record) => {
                   const CheckIcon = record.checkType === "checkin" ? CheckCircle : XCircle;
-                  const checkColor = record.checkType === "checkin" ? Colors.secondary : Colors.danger;
-                  const preferredPhotoUri = getPreferredCheckInPhotoUri(record);
-                  const imageUri = getPreferredCheckInImageUri(record);
+                  const checkColor = record.checkType === "checkin" ? Colors.primary : Colors.danger;
+                  const preferredPhotoUri = getCheckinImageUri(record, user?.token);
+                  const imageUri = preferredPhotoUri;
                   return (
                     <View key={`record-${record.id}-${record.checkTime}`} style={styles.card}>
                       <View style={styles.cardHeader}>
@@ -287,14 +296,14 @@ export default function AdminCheckinHistoryScreen() {
                       <View style={styles.statusRow}>
                         {record.isInsideGeofence && (
                           <View style={styles.statusBadge}>
-                            <CheckCircle size={12} color={Colors.secondary} />
-                            <Text style={[styles.statusText, { color: Colors.secondary }]}>Trong vùng</Text>
+                            <CheckCircle size={12} color={Colors.primary} />
+                            <Text style={[styles.statusText, { color: Colors.primary }]}>Trong vùng</Text>
                           </View>
                         )}
                         {record.faceVerified && (
                           <View style={styles.statusBadge}>
-                            <CheckCircle size={12} color={Colors.secondary} />
-                            <Text style={[styles.statusText, { color: Colors.secondary }]}>Xác thực khuôn mặt ✓</Text>
+                            <CheckCircle size={12} color={Colors.primary} />
+                            <Text style={[styles.statusText, { color: Colors.primary }]}>Xác thực khuôn mặt ✓</Text>
                           </View>
                         )}
                       </View>
@@ -325,23 +334,23 @@ export default function AdminCheckinHistoryScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
+  container: { flex: 1, backgroundColor: Colors.background },
   header: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
-    paddingTop: 52,
-    paddingBottom: 12,
+    paddingBottom: 14,
   },
-  headerTitle: { fontSize: 20, fontWeight: "800", color: Colors.text },
-  iconBtn: { padding: 8 },
-  searchSection: { paddingHorizontal: 16, marginBottom: 12 },
+  headerCenter: { flexDirection: "row", alignItems: "center", gap: 8, flex: 1, justifyContent: "center" },
+  headerTitle: { fontSize: 18, fontWeight: "800", color: "#fff" },
+  iconBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+  searchSection: { paddingHorizontal: 16, paddingTop: 12, marginBottom: 8 },
   searchInputWrapper: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.card,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -349,12 +358,12 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
   },
   searchInput: { flex: 1, color: Colors.text, fontSize: 14 },
-  employeeSelector: { paddingHorizontal: 16, marginBottom: 12, maxHeight: 48 },
+  employeeSelector: { paddingHorizontal: 16, marginBottom: 10, maxHeight: 48 },
   empChip: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.card,
     borderRadius: 20,
     paddingHorizontal: 14,
     paddingVertical: 8,
@@ -377,9 +386,9 @@ const styles = StyleSheet.create({
   employeeHeader: { marginBottom: 8 },
   empInfo: { flexDirection: "row", alignItems: "center", gap: 12 },
   avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
     backgroundColor: Colors.secondary,
     alignItems: "center",
     justifyContent: "center",
@@ -387,7 +396,7 @@ const styles = StyleSheet.create({
   empName: { fontSize: 16, fontWeight: "800", color: Colors.text },
   empCode: { fontSize: 13, color: Colors.textMuted },
   card: {
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.card,
     borderRadius: 16,
     padding: 16,
     marginBottom: 12,

@@ -1,5 +1,7 @@
 import MLWatermark from "@/components/MLWatermark";
-import Colors from "@/constants/colors";
+import { Colors } from "@/constants/theme";
+import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter, useFocusEffect } from "expo-router";
 import React, { useState, useCallback } from "react";
@@ -45,7 +47,6 @@ interface EmployeeFromAPI {
   idCard: string;
   role: string;
   title: string;
-  team: string;
   joinDate: string;
   avatar: string | null;
   status: string;
@@ -64,6 +65,7 @@ interface LocalTarget {
 
 export default function AdminTargetsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user, isAdmin, isLeader } = useAuth();
   const { showNotification } = useNotification();
   const [users, setUsers] = useState<EmployeeFromAPI[]>([]);
@@ -351,11 +353,11 @@ export default function AdminTargetsScreen() {
   if (isLoadingTargets) {
     return (
       <View style={styles.container}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color={Colors.text} /></TouchableOpacity>
+        <LinearGradient colors={[Colors.secondary, Colors.secondaryDark]} style={[styles.header, { paddingTop: insets.top + 12 }]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color="#fff" /></TouchableOpacity>
           <Text style={styles.headerTitle}>Quản lý mục tiêu</Text>
           <View style={{ width: 36 }} />
-        </View>
+        </LinearGradient>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.secondary} />
           <Text style={styles.loadingText}>Đang tải dữ liệu...</Text>
@@ -367,14 +369,14 @@ export default function AdminTargetsScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color={Colors.text} /></TouchableOpacity>
+      <LinearGradient colors={[Colors.secondary, Colors.secondaryDark]} style={[styles.header, { paddingTop: insets.top + 12 }]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color="#fff" /></TouchableOpacity>
         <Text style={styles.headerTitle}>Quản lý mục tiêu</Text>
         <View style={{ flexDirection: "row", gap: 4 }}>
-          <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}><Home size={22} color={Colors.text} /></TouchableOpacity>
-          {isAdmin && <TouchableOpacity onPress={() => { setEditingTarget(null); setTargetForm({ name: "", address: "", lat: "0", lng: "0", radius: "50", ratePerHour: "25000" }); setCreatingTarget(true); }} style={styles.iconBtn}><Plus size={24} color={Colors.secondary} /></TouchableOpacity>}
+          <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}><Home size={22} color="#fff" /></TouchableOpacity>
+          {isAdmin && <TouchableOpacity onPress={() => { setEditingTarget(null); setTargetForm({ name: "", address: "", lat: "0", lng: "0", radius: "50", ratePerHour: "25000" }); setCreatingTarget(true); }} style={styles.iconBtn}><Plus size={24} color="#fff" /></TouchableOpacity>}
         </View>
-      </View>
+      </LinearGradient>
 
       <ScrollView contentContainerStyle={styles.list}>
         {targets.map((t) => (
@@ -550,18 +552,18 @@ function Field({ label, value, onChange, keyboard }: { label: string; value: str
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  unauthorized: { flex: 1, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
+  container: { flex: 1, backgroundColor: Colors.background },
+  unauthorized: { flex: 1, backgroundColor: Colors.background, alignItems: "center", justifyContent: "center" },
   unauthorizedText: { color: Colors.danger, fontSize: 16 },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 12 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingBottom: 12 },
   iconBtn: { padding: 6 },
-  headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
+  headerTitle: { fontSize: 18, fontWeight: "800" as const, color: "#fff" },
   list: { padding: 16, paddingBottom: 24, gap: 12 },
   mapWrap: { borderRadius: 14, overflow: "hidden", borderWidth: 1, borderColor: Colors.border },
-  card: { backgroundColor: Colors.surface, borderRadius: 16, padding: 16, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
+  card: { backgroundColor: Colors.card, borderRadius: 16, padding: 16, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
   cardHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 10 },
-  iconCircle: { width: 40, height: 40, borderRadius: 10, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
-  smallBtn: { width: 32, height: 32, borderRadius: 8, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
+  iconCircle: { width: 40, height: 40, borderRadius: 10, backgroundColor: Colors.surface, alignItems: "center", justifyContent: "center" },
+  smallBtn: { width: 32, height: 32, borderRadius: 8, backgroundColor: Colors.surface, alignItems: "center", justifyContent: "center" },
   name: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
   code: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
   detailRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 6 },
@@ -574,23 +576,23 @@ const styles = StyleSheet.create({
   loadingContainer: { flex: 1, alignItems: "center", justifyContent: "center" },
   loadingText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" },
-  modalCard: { backgroundColor: Colors.primary, borderTopLeftRadius: 20, borderTopRightRadius: 20, height: "92%" },
+  modalCard: { backgroundColor: Colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, height: "92%" },
   modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderBottomWidth: 1, borderBottomColor: Colors.border },
   modalTitle: { fontSize: 16, fontWeight: "800" as const, color: Colors.text },
   fieldLabel: { fontSize: 12, color: Colors.textMuted, marginTop: 4 },
-  input: { backgroundColor: Colors.surfaceLight, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: Colors.text, fontSize: 14, borderWidth: 1, borderColor: Colors.border },
+  input: { backgroundColor: Colors.surface, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: Colors.text, fontSize: 14, borderWidth: 1, borderColor: Colors.border },
   rowInputs: { flexDirection: "row", gap: 8 },
   pinBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "rgba(37,99,235,0.1)", borderRadius: 10, paddingVertical: 12, borderWidth: 1, borderColor: "rgba(37,99,235,0.3)" },
   pinBtnText: { color: Colors.secondary, fontSize: 13, fontWeight: "700" as const },
   saveBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.secondary, borderRadius: 10, paddingVertical: 14, marginTop: 12 },
   saveText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
-  empPick: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, backgroundColor: Colors.surface, borderRadius: 12, borderWidth: 1, borderColor: Colors.border },
+  empPick: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, backgroundColor: Colors.card, borderRadius: 12, borderWidth: 1, borderColor: Colors.border },
   empPickActive: { borderColor: Colors.secondary, backgroundColor: "rgba(37,99,235,0.08)" },
   empPickSelected: { borderColor: Colors.textMuted },
   assignedTag: { fontSize: 12, color: Colors.textMuted, fontWeight: "700" as const },
-  dispatchBar: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", gap: 10, padding: 16, backgroundColor: Colors.primary, borderTopWidth: 1, borderTopColor: Colors.border },
+  dispatchBar: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", gap: 10, padding: 16, backgroundColor: Colors.card, borderTopWidth: 1, borderTopColor: Colors.border },
   dispatchBarBtn: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 14, borderRadius: 12, backgroundColor: Colors.secondary },
-  dispatchBarBtnSecondary: { backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
+  dispatchBarBtnSecondary: { backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border },
   dispatchBarBtnDisabled: { opacity: 0.4 },
   dispatchBarBtnText: { color: "#fff", fontSize: 14, fontWeight: "800" as const },
   dispatchBarBtnTextSecondary: { color: Colors.text, fontSize: 14, fontWeight: "800" as const },

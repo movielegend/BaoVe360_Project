@@ -1,5 +1,7 @@
 import MLWatermark from "@/components/MLWatermark";
-import Colors from "@/constants/colors";
+import { Colors } from "@/constants/theme";
+import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter } from "expo-router";
 import { useFocusEffect } from "expo-router";
@@ -39,6 +41,7 @@ type FilterType = "all" | "pending" | "approved" | "rejected";
 
 export default function AdminEquipmentReportsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user, isAdmin, isLeader } = useAuth();
   const [reports, setReports] = useState<EquipmentReport[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -167,9 +170,9 @@ export default function AdminEquipmentReportsScreen() {
     <View style={styles.container}>
       <MLWatermark />
       {/* Header */}
-      <View style={styles.header}>
+      <LinearGradient colors={[Colors.secondary, Colors.secondaryDark]} style={[styles.header, { paddingTop: insets.top + 12 }]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
-          <ChevronLeft size={24} color={Colors.text} />
+          <ChevronLeft size={24} color="#fff" />
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>Báo cáo tài sản</Text>
@@ -177,7 +180,7 @@ export default function AdminEquipmentReportsScreen() {
             <Text style={styles.headerSub}>{pendingCount} báo cáo chờ xử lý</Text>
           )}
         </View>
-      </View>
+      </LinearGradient>
 
       {/* Thống kê */}
       <View style={styles.statsRow}>
@@ -465,25 +468,24 @@ function StatChip({ label, value, color }: { label: string; value: number; color
 
 // ===== STYLES =====
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  unauthorized: { flex: 1, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center", gap: 12 },
+  container: { flex: 1, backgroundColor: Colors.background },
+  unauthorized: { flex: 1, backgroundColor: Colors.background, alignItems: "center", justifyContent: "center", gap: 12 },
   unauthorizedText: { color: Colors.danger, fontSize: 16, fontWeight: "700" as const },
 
   // Header
   header: {
     flexDirection: "row", alignItems: "center", gap: 8,
     paddingHorizontal: 16,
-    paddingTop: Platform.OS === "ios" ? 60 : 40,
     paddingBottom: 12,
   },
   iconBtn: { padding: 6 },
-  headerTitle: { fontSize: 20, fontWeight: "800" as const, color: Colors.text },
-  headerSub: { fontSize: 12, color: Colors.warning, marginTop: 1, fontWeight: "600" as const },
+  headerTitle: { fontSize: 20, fontWeight: "800" as const, color: "#fff" },
+  headerSub: { fontSize: 12, color: "rgba(255,255,255,0.85)", marginTop: 1, fontWeight: "600" as const },
 
   // Stats
   statsRow: { flexDirection: "row", gap: 8, paddingHorizontal: 16, marginBottom: 12 },
   statChip: {
-    flex: 1, backgroundColor: Colors.surface, borderRadius: 12,
+    flex: 1, backgroundColor: Colors.card, borderRadius: 12,
     paddingVertical: 10, alignItems: "center", borderWidth: 1, borderColor: Colors.border,
   },
   statValue: { fontSize: 18, fontWeight: "800" as const },
@@ -494,7 +496,7 @@ const styles = StyleSheet.create({
   filterBtn: {
     flexDirection: "row", alignItems: "center", gap: 4,
     paddingHorizontal: 10, paddingVertical: 8, borderRadius: 20,
-    backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border,
+    backgroundColor: Colors.card, borderWidth: 1, borderColor: Colors.border,
   },
   filterBtnActive: { backgroundColor: Colors.secondary, borderColor: Colors.secondary },
   filterText: { fontSize: 12, color: Colors.textMuted, fontWeight: "600" as const },
@@ -515,11 +517,11 @@ const styles = StyleSheet.create({
   // Card
   card: {
     flexDirection: "row", gap: 12,
-    backgroundColor: Colors.surface, borderRadius: 18,
-    padding: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.08)",
-    shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 5,
+    backgroundColor: Colors.card, borderRadius: 18,
+    padding: 12, borderWidth: 1, borderColor: Colors.border,
+    shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 5,
   },
-  cardThumb: { width: 72, height: 72, borderRadius: 12, backgroundColor: Colors.surfaceLight },
+  cardThumb: { width: 72, height: 72, borderRadius: 12, backgroundColor: Colors.surface },
   cardThumbEmpty: { alignItems: "center", justifyContent: "center" },
   cardTopRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   typeBadge: {
@@ -544,7 +546,7 @@ const styles = StyleSheet.create({
   // Modal
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.75)", justifyContent: "flex-end" },
   modalCard: {
-    backgroundColor: Colors.primary, borderTopLeftRadius: 24, borderTopRightRadius: 24,
+    backgroundColor: Colors.card, borderTopLeftRadius: 24, borderTopRightRadius: 24,
     maxHeight: "92%",
   },
   modalHeader: {
@@ -567,7 +569,7 @@ const styles = StyleSheet.create({
   detailSub: { fontSize: 12, color: Colors.textMuted },
   reporterCard: {
     flexDirection: "row", alignItems: "center", gap: 12,
-    backgroundColor: Colors.surface, borderRadius: 12, padding: 12,
+    backgroundColor: Colors.card, borderRadius: 12, padding: 12,
     borderWidth: 1, borderColor: Colors.border,
   },
   reporterAvatar: {
@@ -576,11 +578,11 @@ const styles = StyleSheet.create({
   },
   noteBox: {
     flexDirection: "row", gap: 8, alignItems: "flex-start",
-    backgroundColor: Colors.surface, borderRadius: 12, padding: 12,
+    backgroundColor: Colors.card, borderRadius: 12, padding: 12,
     borderWidth: 1, borderColor: Colors.border,
   },
   noteBoxText: { flex: 1, fontSize: 14, color: Colors.text, lineHeight: 20 },
-  detailPhoto: { width: "100%", height: 240, borderRadius: 14, backgroundColor: Colors.surfaceLight },
+  detailPhoto: { width: "100%", height: 240, borderRadius: 14, backgroundColor: Colors.surface },
   zoomHint: {
     position: "absolute", bottom: 10, right: 10,
     flexDirection: "row", alignItems: "center", gap: 4,
@@ -588,7 +590,7 @@ const styles = StyleSheet.create({
   },
   zoomText: { color: "#fff", fontSize: 11, fontWeight: "600" as const },
   noPhotoBox: {
-    height: 120, backgroundColor: Colors.surface, borderRadius: 14,
+    height: 120, backgroundColor: Colors.card, borderRadius: 14,
     alignItems: "center", justifyContent: "center", gap: 8,
     borderWidth: 1, borderColor: Colors.border,
   },
@@ -608,7 +610,7 @@ const styles = StyleSheet.create({
 
   // Reject input
   rejectInput: {
-    backgroundColor: Colors.surfaceLight, borderRadius: 12,
+    backgroundColor: Colors.surface, borderRadius: 12,
     paddingHorizontal: 14, paddingVertical: 12,
     color: Colors.text, fontSize: 14, borderWidth: 1, borderColor: Colors.border,
     minHeight: 100,

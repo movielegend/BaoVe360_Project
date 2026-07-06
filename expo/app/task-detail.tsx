@@ -4,12 +4,13 @@ import {
   TextInput, Modal, ActivityIndicator, Platform, Animated,
 } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
+import { LinearGradient } from "expo-linear-gradient";
 import { useAuth } from "@/providers/AuthProvider";
 import MLWatermark from "@/components/MLWatermark";
-import Colors from "@/constants/colors";
+import { Colors, Spacing, Radius, Shadow } from "@/constants/theme";
 import { API } from "@/constants/api";
 import {
-  ArrowLeft, Play, Pause, CheckCircle, XCircle, Clock, AlertTriangle,
+  ArrowLeft, Play, CheckCircle, XCircle, Clock, AlertTriangle,
   MapPin, RefreshCw, Calendar, User, ChevronRight, GitBranch,
 } from "lucide-react-native";
 
@@ -89,6 +90,15 @@ const STATUS_COLOR: Record<string, string> = {
   PAUSED: Colors.warning, WAITING: "#F4A261", EXTENDED: "#9B59B6",
   COMPLETED: Colors.success, OVERDUE: Colors.danger, CANCELLED: Colors.textMuted,
 };
+const STATUS_BG: Record<string, string> = {
+  NEW: Colors.surface, NOT_STARTED: Colors.surface, IN_PROGRESS: Colors.secondaryLight,
+  PAUSED: Colors.warningLight, WAITING: Colors.warningLight, EXTENDED: "#EDE9FE",
+  COMPLETED: Colors.successLight, OVERDUE: Colors.dangerLight, CANCELLED: Colors.surface,
+};
+const PRIORITY_BG: Record<Priority, string> = {
+  urgent: Colors.dangerLight, high: Colors.warningLight,
+  normal: Colors.secondaryLight, low: Colors.surface,
+};
 
 function formatCountdown(deadline: string) {
   const diff = new Date(deadline).getTime() - Date.now();
@@ -123,7 +133,7 @@ export default function TaskDetailScreen() {
   const [extendReason, setExtendReason] = useState("");
   const [extendHours, setExtendHours] = useState("2");
   const [noteText, setNoteText] = useState("");
-  const [showNoteFor, setShowNoteFor] = useState<"complete" | "pause" | null>(null);
+  const [showNoteFor, setShowNoteFor] = useState<"complete" | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
@@ -190,14 +200,12 @@ export default function TaskDetailScreen() {
     ]);
   };
   const handleStart = () => doAction(API.TASKS.START(Number(id)));
-  const handlePause = () => { setNoteText(""); setShowNoteFor("pause"); };
   const handleComplete = () => { setNoteText(""); setShowNoteFor("complete"); };
 
   const confirmAction = async () => {
     if (!showNoteFor) return;
     const aId = Number(id);
-    if (showNoteFor === "pause") await doAction(API.TASKS.PAUSE(aId), "POST", { note: noteText });
-    else if (showNoteFor === "complete") await doAction(API.TASKS.COMPLETE(aId), "POST", { note: noteText });
+    if (showNoteFor === "complete") await doAction(API.TASKS.COMPLETE(aId), "POST", { note: noteText });
     setShowNoteFor(null);
   };
 
@@ -221,14 +229,15 @@ export default function TaskDetailScreen() {
   if (!task) return <View style={styles.loadingContainer}><Text style={{ color: Colors.textMuted }}>Không tìm thấy công việc</Text></View>;
 
   const priorityColor = PRIORITY_COLOR[task.priority];
+  const priorityBg = PRIORITY_BG[task.priority] || Colors.surface;
   const statusColor = STATUS_COLOR[task.status] || Colors.textMuted;
+  const statusBg = STATUS_BG[task.status] || Colors.surface;
   const countdown = ["COMPLETED", "CANCELLED"].includes(task.status) || !task.deadline ? null : formatCountdown(task.deadline);
   const userId = Number(user?.id);
   const isLeader = user?.role === "leader";
   const isMyTask = task.assignedTo === userId || task.ownerId === userId;
   const canAccept = isLeader && task.status === "NEW" && task.ownerId === userId;
   const canStart = isMyTask && ["NOT_STARTED", "PAUSED", "NEW", "EXTENDED"].includes(task.status);
-  const canPause = isMyTask && task.status === "IN_PROGRESS";
   const canComplete = isMyTask && ["IN_PROGRESS", "PAUSED", "NOT_STARTED"].includes(task.status);
   const canExtend = isMyTask && !["COMPLETED", "CANCELLED"].includes(task.status);
   const isDone = ["COMPLETED", "CANCELLED"].includes(task.status);
@@ -236,23 +245,28 @@ export default function TaskDetailScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
-      <View style={styles.topBar}>
+      <LinearGradient
+        colors={Colors.gradientSecondary}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 0 }}
+        style={styles.topBar}
+      >
         <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
-          <ArrowLeft size={20} color={Colors.text} />
+          <ArrowLeft size={20} color={Colors.textInvert} />
         </TouchableOpacity>
         <Text style={styles.topBarTitle} numberOfLines={1}>{task.title}</Text>
         <TouchableOpacity style={styles.refreshBtn} onPress={fetchTask}>
-          <RefreshCw size={18} color={Colors.textMuted} />
+          <RefreshCw size={18} color={Colors.textInvert} />
         </TouchableOpacity>
-      </View>
+      </LinearGradient>
 
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={[styles.taskHeader, { borderLeftColor: priorityColor }]}>
           <View style={styles.taskHeaderTop}>
-            <View style={[styles.priorityBadge, { backgroundColor: priorityColor + "22" }]}>
+            <View style={[styles.priorityBadge, { backgroundColor: priorityBg }]}>
               <Text style={[styles.priorityText, { color: priorityColor }]}>{PRIORITY_LABEL[task.priority]}</Text>
             </View>
-            <View style={[styles.statusBadge, { backgroundColor: statusColor + "22" }]}>
+            <View style={[styles.statusBadge, { backgroundColor: statusBg }]}>
               <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
               <Text style={[styles.statusText, { color: statusColor }]}>{STATUS_LABEL[task.status] || task.status}</Text>
             </View>
@@ -306,10 +320,7 @@ export default function TaskDetailScreen() {
               <ActionBtn icon={<CheckCircle size={16} color="#fff" />} label="Nhận nhiệm vụ" color={Colors.secondary} onPress={handleAccept} loading={actionLoading} />
             )}
             {canStart && !canAccept && (
-              <ActionBtn icon={<Play size={16} color="#fff" fill="#fff" />} label={task.status === "PAUSED" ? "Tiếp tục" : "Bắt đầu"} color={Colors.secondary} onPress={handleStart} loading={actionLoading} />
-            )}
-            {canPause && (
-              <ActionBtn icon={<Pause size={16} color="#fff" fill="#fff" />} label="Tạm dừng" color={Colors.warning} onPress={handlePause} loading={actionLoading} />
+              <ActionBtn icon={<Play size={16} color="#fff" fill="#fff" />} label="Bắt đầu" color={Colors.secondary} onPress={handleStart} loading={actionLoading} />
             )}
             {canComplete && (
               <ActionBtn icon={<CheckCircle size={16} color="#fff" />} label="Hoàn thành" color={Colors.success} onPress={handleComplete} loading={actionLoading} />
@@ -325,12 +336,13 @@ export default function TaskDetailScreen() {
             <Text style={styles.sectionTitle}>Công việc con ({task.children.length})</Text>
             {task.children.map((c) => {
               const sc = STATUS_COLOR[c.status] || Colors.textMuted;
+              const scBg = STATUS_BG[c.status] || Colors.surface;
               return (
                 <TouchableOpacity key={c.id} style={styles.childCard} onPress={() => router.push(`/task-detail?id=${c.id}`)}>
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text style={styles.childTitle}>{c.title}</Text>
                     <View style={styles.childMeta}>
-                      <View style={[styles.childStatus, { backgroundColor: sc + "22" }]}>
+                      <View style={[styles.childStatus, { backgroundColor: scBg }]}>
                         <Text style={[styles.childStatusText, { color: sc }]}>{STATUS_LABEL[c.status] || c.status}</Text>
                       </View>
                       {c.assignedToName ? <Text style={styles.childAssignee}>{c.assignedToName}</Text> : null}
@@ -381,7 +393,7 @@ export default function TaskDetailScreen() {
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
                   <Text style={styles.extReason}>{ext.reason}</Text>
                   <View style={[styles.extStatusBadge, {
-                    backgroundColor: ext.status === "approved" ? Colors.success + "22" : ext.status === "rejected" ? Colors.danger + "22" : Colors.warning + "22"
+                    backgroundColor: ext.status === "approved" ? Colors.successLight : ext.status === "rejected" ? Colors.dangerLight : Colors.warningLight
                   }]}>
                     <Text style={[styles.extStatusText, { color: ext.status === "approved" ? Colors.success : ext.status === "rejected" ? Colors.danger : Colors.warning }]}>
                       {ext.status === "approved" ? "Đã duyệt" : ext.status === "rejected" ? "Từ chối" : "Chờ duyệt"}
@@ -399,9 +411,7 @@ export default function TaskDetailScreen() {
       <Modal visible={!!showNoteFor} transparent animationType="slide">
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>
-              {showNoteFor === "complete" ? "Hoàn thành công việc" : "Tạm dừng công việc"}
-            </Text>
+            <Text style={styles.modalTitle}>Hoàn thành công việc</Text>
             <Text style={styles.modalLabel}>Ghi chú (không bắt buộc)</Text>
             <TextInput
               style={styles.noteInput}
@@ -490,14 +500,14 @@ function ActionBtn({ icon, label, color, onPress, loading }: { icon: React.React
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  loadingContainer: { flex: 1, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
-  topBar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingTop: Platform.OS === "ios" ? 52 : 16, paddingBottom: 12, gap: 8, backgroundColor: Colors.surface, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  container: { flex: 1, backgroundColor: Colors.background },
+  loadingContainer: { flex: 1, backgroundColor: Colors.background, alignItems: "center", justifyContent: "center" },
+  topBar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingTop: Platform.OS === "ios" ? 52 : 16, paddingBottom: 12, gap: 8 },
   backBtn: { padding: 6 },
-  topBarTitle: { flex: 1, fontSize: 16, fontWeight: "700" as const, color: Colors.text },
+  topBarTitle: { flex: 1, fontSize: 16, fontWeight: "700" as const, color: Colors.textInvert },
   refreshBtn: { padding: 6 },
   scroll: { padding: 16, gap: 14, paddingBottom: 40 },
-  taskHeader: { backgroundColor: Colors.surface, borderRadius: 16, padding: 16, borderLeftWidth: 4, borderWidth: 1, borderColor: Colors.border, gap: 10 },
+  taskHeader: { backgroundColor: Colors.card, borderRadius: 16, padding: 16, borderLeftWidth: 4, borderWidth: 1, borderColor: Colors.border, gap: 10, ...Shadow.sm },
   taskHeaderTop: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
   priorityBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 },
   priorityText: { fontSize: 12, fontWeight: "700" as const },
@@ -506,12 +516,12 @@ const styles = StyleSheet.create({
   statusText: { fontSize: 12, fontWeight: "700" as const },
   taskTitle: { fontSize: 20, fontWeight: "800" as const, color: Colors.text, lineHeight: 26 },
   taskDesc: { fontSize: 14, color: Colors.textMuted, lineHeight: 20 },
-  countdownBox: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: Colors.surface, borderRadius: 14, padding: 14, borderWidth: 1.5, justifyContent: "center" },
+  countdownBox: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: Colors.card, borderRadius: 14, padding: 14, borderWidth: 1.5, justifyContent: "center", ...Shadow.xs },
   countdownText: { fontSize: 16, fontWeight: "600" as const },
   countdownValue: { fontSize: 22, fontWeight: "800" as const },
-  metaCard: { backgroundColor: Colors.surface, borderRadius: 14, padding: 14, gap: 12, borderWidth: 1, borderColor: Colors.border },
+  metaCard: { backgroundColor: Colors.card, borderRadius: 14, padding: 14, gap: 12, borderWidth: 1, borderColor: Colors.border, ...Shadow.sm },
   metaRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
-  metaIcon: { width: 28, height: 28, borderRadius: 8, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
+  metaIcon: { width: 28, height: 28, borderRadius: 8, backgroundColor: Colors.surface, alignItems: "center", justifyContent: "center" },
   metaLabel: { fontSize: 11, color: Colors.textMuted },
   metaValue: { fontSize: 14, color: Colors.text, fontWeight: "600" as const, marginTop: 1 },
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
@@ -519,7 +529,7 @@ const styles = StyleSheet.create({
   actionBtnText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
   section: { gap: 10 },
   sectionTitle: { fontSize: 14, fontWeight: "700" as const, color: Colors.textMuted, textTransform: "uppercase" as const, letterSpacing: 0.5 },
-  childCard: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: Colors.surface, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: Colors.border },
+  childCard: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: Colors.card, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: Colors.border, ...Shadow.xs },
   childTitle: { fontSize: 14, fontWeight: "700" as const, color: Colors.text },
   childMeta: { flexDirection: "row", alignItems: "center", gap: 8 },
   childStatus: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8 },
@@ -534,19 +544,19 @@ const styles = StyleSheet.create({
   timelineStatus: { fontSize: 14, fontWeight: "700" as const, color: Colors.text },
   timelineNote: { fontSize: 13, color: Colors.textMuted },
   timelineTime: { fontSize: 11, color: Colors.textMuted },
-  extCard: { backgroundColor: Colors.surfaceLight, borderRadius: 10, padding: 12, gap: 4, borderWidth: 1, borderColor: Colors.border },
+  extCard: { backgroundColor: Colors.surface, borderRadius: 10, padding: 12, gap: 4, borderWidth: 1, borderColor: Colors.border },
   extReason: { fontSize: 14, color: Colors.text, flex: 1, marginRight: 8 },
   extDeadline: { fontSize: 13, color: "#9B59B6", fontWeight: "700" as const },
   extTime: { fontSize: 11, color: Colors.textMuted },
   extStatusBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
   extStatusText: { fontSize: 11, fontWeight: "700" as const },
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" },
-  modalBox: { backgroundColor: Colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, gap: 14, paddingBottom: Platform.OS === "ios" ? 34 : 20 },
+  modalBox: { backgroundColor: Colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, gap: 14, paddingBottom: Platform.OS === "ios" ? 34 : 20 },
   modalTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
   modalLabel: { fontSize: 13, color: Colors.textMuted, fontWeight: "600" as const },
-  noteInput: { backgroundColor: Colors.surfaceLight, borderRadius: 10, padding: 12, color: Colors.text, borderWidth: 1, borderColor: Colors.border, minHeight: 80, textAlignVertical: "top" as const },
+  noteInput: { backgroundColor: Colors.surface, borderRadius: 10, padding: 12, color: Colors.text, borderWidth: 1, borderColor: Colors.border, minHeight: 80, textAlignVertical: "top" as const },
   modalBtns: { flexDirection: "row", gap: 12 },
-  modalCancelBtn: { flex: 1, paddingVertical: 14, borderRadius: 12, backgroundColor: Colors.surfaceLight, alignItems: "center" },
+  modalCancelBtn: { flex: 1, paddingVertical: 14, borderRadius: 12, backgroundColor: Colors.surface, alignItems: "center" },
   modalCancelText: { color: Colors.textMuted, fontWeight: "700" as const, fontSize: 15 },
   modalConfirmBtn: { flex: 2, paddingVertical: 14, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   modalConfirmText: { color: "#fff", fontWeight: "700" as const, fontSize: 15 },

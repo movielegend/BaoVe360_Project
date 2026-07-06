@@ -101,29 +101,21 @@ export const getValidImageUri = (photoUri: string | null | undefined): string | 
     }
     
     if (cleanUri.startsWith("/uploads")) {
-      const baseUrl = API.BASE_URL.endsWith("/api") 
-        ? API.BASE_URL.slice(0, -4) 
+      const baseUrl = API.BASE_URL.endsWith("/api")
+        ? API.BASE_URL.slice(0, -4)
         : API.BASE_URL;
-      
-      const finalUrl = `${baseUrl}${cleanUri}`;
-      console.log("📸 Constructed image URL:", finalUrl);
-      return finalUrl;
+      return `${baseUrl}${cleanUri}`;
     }
-    
+
     if (!cleanUri.includes("/")) {
-      const baseUrl = API.BASE_URL.endsWith("/api") 
-        ? API.BASE_URL.slice(0, -4) 
+      const baseUrl = API.BASE_URL.endsWith("/api")
+        ? API.BASE_URL.slice(0, -4)
         : API.BASE_URL;
-      
-      const finalUrl = `${baseUrl}/uploads/${cleanUri}`;
-      console.log("📸 Constructed image URL from filename:", finalUrl);
-      return finalUrl;
+      return `${baseUrl}/uploads/${cleanUri}`;
     }
-    
-    console.log("📸 Using photoUri as-is:", cleanUri);
+
     return cleanUri;
-  } catch (e) {
-    console.error("❌ Error in getValidImageUri:", e);
+  } catch {
     return null;
   }
 };
@@ -141,6 +133,21 @@ export const getPreferredCheckInPhotoUri = (record: CheckInPhotoRecord | null | 
 
 export const getPreferredCheckInImageUri = (record: CheckInPhotoRecord | null | undefined): string | null => {
   return getValidImageUri(getPreferredCheckInPhotoUri(record));
+};
+
+// Returns the full authenticated URL for checkin photos.
+// wm_checkin_* files are protected — append ?token= so React Native <Image> can load them.
+export const getCheckinImageUri = (
+  record: CheckInPhotoRecord | null | undefined,
+  token?: string | null,
+): string | null => {
+  const rawUri = getPreferredCheckInPhotoUri(record);
+  const imageUri = getValidImageUri(rawUri);
+  if (!imageUri) return null;
+  if (token && rawUri && /\/(wm_)?checkin_/.test(rawUri)) {
+    return `${imageUri}?token=${encodeURIComponent(token)}`;
+  }
+  return imageUri;
 };
 
 export { imageUriToVector, cosineSimilarity, verifyFaceMatch, FACE_HOLD_MS, FACE_CAPTURE_TICK_MS, FACE_MATCH_THRESHOLD } from "./faceEmbedding";

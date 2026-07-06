@@ -1,8 +1,9 @@
 import MLWatermark from "@/components/MLWatermark";
-import Colors from "@/constants/colors";
+import { Colors } from "@/constants/theme";
+import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useFocusEffect } from "expo-router";
 import React, { useState, useCallback } from "react";
-import { Platform } from "react-native";
 import {
   View,
   Text,
@@ -13,6 +14,7 @@ import {
   Alert,
   ActivityIndicator,
   Linking,
+  Platform,
 } from "react-native";
 import {
   ChevronLeft,
@@ -52,6 +54,7 @@ interface EmployeePayroll {
 
 export default function AdminPayrollScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const [monthYear, setMonthYear] = useState(`${String(new Date().getMonth() + 1).padStart(2, "0")}/${new Date().getFullYear()}`);
   const [selected, setSelected] = useState<EmployeePayroll | null>(null);
@@ -187,14 +190,14 @@ export default function AdminPayrollScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color={Colors.text} /></TouchableOpacity>
-        <View>
+      <LinearGradient colors={[Colors.secondary, Colors.secondaryDark]} style={[styles.header, { paddingTop: insets.top + 12 }]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color="#fff" /></TouchableOpacity>
+        <View style={{ flex: 1, alignItems: "center" }}>
           <Text style={styles.headerTitle}>Bảng lương</Text>
           <Text style={styles.headerSubtitle}>Tháng {monthYear}</Text>
         </View>
-        <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}><Home size={22} color={Colors.text} /></TouchableOpacity>
-      </View>
+        <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}><Home size={22} color="#fff" /></TouchableOpacity>
+      </LinearGradient>
 
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={styles.actionRow}>
@@ -362,29 +365,29 @@ function DetailRow({ label, value, isGreen, isRed }: { label: string; value: str
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 12 },
-  iconBtn: { padding: 6 },
-  headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
-  headerSubtitle: { fontSize: 13, color: Colors.textMuted, marginTop: 2 },
+  container: { flex: 1, backgroundColor: Colors.background },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingBottom: 14 },
+  iconBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+  headerTitle: { fontSize: 18, fontWeight: "800" as const, color: "#fff" },
+  headerSubtitle: { fontSize: 13, color: "rgba(255,255,255,0.75)", marginTop: 2 },
   scroll: { padding: 16, paddingBottom: 32 },
   loadingContainer: { padding: 48, alignItems: "center" },
   loadingText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
   actionRow: { flexDirection: "row", gap: 12, marginBottom: 16 },
   generateBtn: { flex: 1, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: Colors.secondary, paddingVertical: 14, borderRadius: 12 },
   generateText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
-  exportAllBtn: { flex: 1, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(37,99,235,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingVertical: 14, borderRadius: 12 },
+  exportAllBtn: { flex: 1, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: Colors.secondaryLight, borderWidth: 1, borderColor: Colors.secondary, paddingVertical: 14, borderRadius: 12 },
   exportAllText: { color: Colors.secondary, fontSize: 14, fontWeight: "700" as const },
   sectionTitle: { fontSize: 14, fontWeight: "700" as const, color: Colors.textMuted, textTransform: "uppercase" as const, letterSpacing: 0.5, marginBottom: 10 },
-  card: { backgroundColor: Colors.surface, borderRadius: 18, marginBottom: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 5 },
+  card: { backgroundColor: Colors.card, borderRadius: 18, marginBottom: 10, borderWidth: 1, borderColor: Colors.border, shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 },
   cardContent: { padding: 14 },
   cardHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
   name: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
   code: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
   statusBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
-  badgePending: { backgroundColor: "rgba(107,114,128,0.15)" },
-  badgeCalculated: { backgroundColor: "rgba(37,99,235,0.15)" },
-  badgePaid: { backgroundColor: "rgba(37,99,235,0.2)" },
+  badgePending: { backgroundColor: Colors.surface },
+  badgeCalculated: { backgroundColor: Colors.secondaryLight },
+  badgePaid: { backgroundColor: Colors.primaryLight },
   statusText: { fontSize: 11, fontWeight: "700" as const, color: Colors.text },
   salaryRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   salaryItem: { flexDirection: "row", alignItems: "center", gap: 6 },
@@ -393,16 +396,16 @@ const styles = StyleSheet.create({
   totalLabel: { fontSize: 12, fontWeight: "700" as const, color: Colors.secondary },
   totalValue: { fontSize: 16, fontWeight: "800" as const, color: Colors.secondary },
   cardActions: { flexDirection: "row", justifyContent: "space-between", gap: 10, paddingHorizontal: 14, paddingBottom: 14, borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: 10 },
-  exportBtnSmall: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(37,99,235,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
+  exportBtnSmall: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: Colors.secondaryLight, borderWidth: 1, borderColor: Colors.secondary, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
   exportBtnSmallText: { color: Colors.secondary, fontSize: 12, fontWeight: "700" as const },
   statusToggleRow: { flexDirection: "row", gap: 8, flex: 1 },
-  statusToggle: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border, paddingVertical: 8, borderRadius: 10 },
-  statusToggleActive: { borderColor: Colors.danger, backgroundColor: "rgba(230,57,70,0.1)" },
+  statusToggle: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border, paddingVertical: 8, borderRadius: 10 },
+  statusToggleActive: { borderColor: Colors.danger, backgroundColor: Colors.dangerLight },
   statusToggleActivePaid: { borderColor: Colors.success, backgroundColor: Colors.success },
   statusToggleText: { fontSize: 12, fontWeight: "700" as const, color: Colors.text },
   statusToggleTextActive: { color: "#fff" },
-  modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" },
-  modalCard: { backgroundColor: Colors.primary, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "90%" },
+  modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "flex-end" },
+  modalCard: { backgroundColor: Colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "90%" },
   modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderBottomWidth: 1, borderBottomColor: Colors.border },
   modalTitle: { fontSize: 16, fontWeight: "800" as const, color: Colors.text },
   empInfo: { alignItems: "center", paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: Colors.border },
@@ -417,7 +420,7 @@ const styles = StyleSheet.create({
   totalRow: { flexDirection: "row", justifyContent: "space-between", paddingTop: 10, marginTop: 8, borderTopWidth: 1, borderTopColor: Colors.border },
   totalRowLabel: { fontSize: 14, fontWeight: "700" as const, color: Colors.text },
   totalRowValue: { fontSize: 18, fontWeight: "800" as const, color: Colors.secondary },
-  exportBtn: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(37,99,235,0.1)", borderWidth: 1, borderColor: Colors.secondary, paddingVertical: 14, borderRadius: 12, marginTop: 8 },
+  exportBtn: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", backgroundColor: Colors.secondaryLight, borderWidth: 1, borderColor: Colors.secondary, paddingVertical: 14, borderRadius: 12, marginTop: 8 },
   exportText: { color: Colors.secondary, fontSize: 14, fontWeight: "700" as const },
   negative: { color: Colors.danger },
   positive: { color: Colors.success },

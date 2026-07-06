@@ -1,5 +1,6 @@
 import MLWatermark from "@/components/MLWatermark";
-import Colors from "@/constants/colors";
+import { Colors, Spacing, Radius, Shadow } from "@/constants/theme";
+import { LinearGradient } from "expo-linear-gradient";
 import { API } from "@/constants/api";
 import { useAuth } from "@/providers/AuthProvider";
 import { useSocket } from "@/providers/SocketProvider";
@@ -27,7 +28,7 @@ interface EmployeeLocation {
   fullName: string;
   phone: string;
   title: string;
-  team: string;
+  departmentName: string | null;
   latitude: number | null;
   longitude: number | null;
   accuracy: number | null;
@@ -202,15 +203,15 @@ export default function AdminMapScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
-      <View style={styles.header}>
+      <LinearGradient colors={Colors.gradientSecondary} style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <ChevronLeft size={24} color={Colors.text} />
+          <ChevronLeft size={24} color={Colors.textInvert} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Bản đồ giám sát</Text>
         <TouchableOpacity onPress={() => { setIsRefreshing(true); fetchData(true); }} style={styles.refreshHeaderBtn}>
-          <RefreshCw size={20} color={Colors.secondary} />
+          <RefreshCw size={20} color={Colors.textInvert} />
         </TouchableOpacity>
-      </View>
+      </LinearGradient>
 
       {lastUpdated && (
         <Text style={styles.updatedText}>
@@ -299,7 +300,7 @@ export default function AdminMapScreen() {
                 <Text style={styles.empName}>{emp.fullName}</Text>
                 <Text style={styles.empDetail}>{emp.title} · {emp.phone}</Text>
                 <Text style={[styles.empTarget, { color: Colors.secondary }]}>
-                  {emp.targetName || "Đang trực"} {emp.team ? `· ${emp.team}` : ""}
+                  {emp.targetName || "Đang trực"} {emp.departmentName ? `· ${emp.departmentName}` : ""}
                 </Text>
               </View>
               <View style={[styles.statusDot, { backgroundColor: Colors.secondary }]} />
@@ -335,7 +336,7 @@ export default function AdminMapScreen() {
             <Text style={styles.detailTitle}>Chi tiết vị trí</Text>
             <Text style={styles.detailRow}>Nhân viên: {selectedEmployee.fullName}</Text>
             <Text style={styles.detailRow}>SĐT: {selectedEmployee.phone}</Text>
-            <Text style={styles.detailRow}>Đội: {selectedEmployee.team || "—"}</Text>
+            <Text style={styles.detailRow}>Phòng ban: {selectedEmployee.departmentName || "—"}</Text>
             {selectedEmployee.latitude != null && selectedEmployee.longitude != null ? (
               <Text style={styles.detailRow}>
                 Tọa độ: {selectedEmployee.latitude.toFixed(6)}, {selectedEmployee.longitude.toFixed(6)}
@@ -359,50 +360,50 @@ export default function AdminMapScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  unauthorized: { flex: 1, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
+  container: { flex: 1, backgroundColor: Colors.background },
+  unauthorized: { flex: 1, backgroundColor: Colors.background, alignItems: "center", justifyContent: "center" },
   unauthorizedText: { color: Colors.danger, marginTop: 12, fontSize: 16 },
   header: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 16,
+    paddingHorizontal: Spacing.md,
     paddingTop: Platform.OS === "ios" ? 60 : 40,
-    paddingBottom: 8,
+    paddingBottom: Spacing.sm,
   },
   backBtn: { padding: 4 },
-  headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text, flex: 1, textAlign: "center" },
+  headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.textInvert, flex: 1, textAlign: "center" },
   refreshHeaderBtn: { padding: 4 },
-  updatedText: { textAlign: "center", fontSize: 12, color: Colors.textMuted, marginBottom: 8, paddingHorizontal: 16 },
+  updatedText: { textAlign: "center", fontSize: 12, color: Colors.textMuted, marginBottom: 8, paddingHorizontal: Spacing.md },
   loadingBox: { height: MAP_HEIGHT, alignItems: "center", justifyContent: "center", gap: 12 },
   loadingText: { color: Colors.textMuted, fontSize: 14 },
   mapScroll: { maxHeight: MAP_HEIGHT + 24 },
-  mapScrollContent: { paddingHorizontal: 16 },
-  mapContainer: { backgroundColor: Colors.surface, borderRadius: 16, overflow: "hidden", borderWidth: 1, borderColor: Colors.border },
+  mapScrollContent: { paddingHorizontal: Spacing.md },
+  mapContainer: { backgroundColor: Colors.card, borderRadius: Radius.lg, overflow: "hidden", borderWidth: 1, borderColor: Colors.border, ...Shadow.sm },
   mapArea: { position: "relative", backgroundColor: "#0f1d2e" },
   gridLines: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   gridH: { position: "absolute", left: 0, right: 0, height: 1, backgroundColor: "rgba(255,255,255,0.05)" },
   gridV: { position: "absolute", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(255,255,255,0.05)" },
   targetMarker: { position: "absolute", alignItems: "center" },
-  targetDot: { width: 32, height: 32, borderRadius: 16, backgroundColor: Colors.surface, borderWidth: 2, alignItems: "center", justifyContent: "center", zIndex: 2 },
+  targetDot: { width: 32, height: 32, borderRadius: 16, backgroundColor: Colors.card, borderWidth: 2, alignItems: "center", justifyContent: "center", zIndex: 2 },
   targetRadius: { position: "absolute", width: 80, height: 80, borderRadius: 40, backgroundColor: "rgba(37,99,235,0.08)", borderWidth: 1, borderColor: "rgba(37,99,235,0.2)", top: -24, left: -24, zIndex: 1 },
   targetLabel: { color: Colors.textMuted, fontSize: 10, marginTop: 4, fontWeight: "600" as const, backgroundColor: "rgba(0,0,0,0.6)", paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
   empMarker: { position: "absolute", alignItems: "center", justifyContent: "center", zIndex: 3 },
   empDot: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", zIndex: 2 },
   pulseRing: { position: "absolute", width: 40, height: 40, borderRadius: 20, borderWidth: 2, borderColor: Colors.secondary, opacity: 0.4 },
   list: { flex: 1 },
-  listContent: { padding: 16, paddingBottom: 24 },
+  listContent: { padding: Spacing.md, paddingBottom: 24 },
   listTitle: { fontSize: 15, fontWeight: "700" as const, color: Colors.textMuted, marginBottom: 12, textTransform: "uppercase" as const, letterSpacing: 0.5 },
   emptyText: { color: Colors.textMuted, fontSize: 14, marginBottom: 12, lineHeight: 20 },
-  empCard: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: Colors.surface, borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
-  empCardActive: { borderColor: Colors.secondary, backgroundColor: "rgba(37,99,235,0.08)" },
-  empAvatar: { width: 44, height: 44, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  empCard: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: Colors.card, borderRadius: Radius.md, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border, ...Shadow.sm },
+  empCardActive: { borderColor: Colors.secondary, backgroundColor: Colors.secondaryLight },
+  empAvatar: { width: 44, height: 44, borderRadius: Radius.sm, alignItems: "center", justifyContent: "center" },
   empInfo: { flex: 1, gap: 2 },
   empName: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
   empDetail: { fontSize: 12, color: Colors.textMuted },
-  empTarget: { fontSize: 12, fontWeight: "600" as const, marginTop: 2 },
+  empTarget: { fontSize: 12, fontWeight: "600" as const, marginTop: 2, color: Colors.textMuted },
   statusDot: { width: 10, height: 10, borderRadius: 5 },
-  detailCard: { backgroundColor: Colors.surface, borderRadius: 14, padding: 16, borderWidth: 1, borderColor: Colors.border, marginTop: 8 },
+  detailCard: { backgroundColor: Colors.card, borderRadius: Radius.md, padding: Spacing.md, borderWidth: 1, borderColor: Colors.border, marginTop: Spacing.sm, ...Shadow.sm },
   detailTitle: { fontSize: 15, fontWeight: "700" as const, color: Colors.text, marginBottom: 10 },
   detailRow: { fontSize: 13, color: Colors.textMuted, marginBottom: 6 },
 });

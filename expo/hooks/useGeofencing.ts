@@ -1,22 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGps } from "./useGps";
+import { haversineM } from "@/utils/geoUtils";
 
 export interface TargetLocation {
   lat: number;
   lng: number;
   radius: number;
-}
-
-function haversineM(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6_371_000;
-  const dLat = (lat2 - lat1) * (Math.PI / 180);
-  const dLon = (lon2 - lon1) * (Math.PI / 180);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1 * (Math.PI / 180)) *
-      Math.cos(lat2 * (Math.PI / 180)) *
-      Math.sin(dLon / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 /**
@@ -83,14 +72,17 @@ export function useGeofencing(target: TargetLocation) {
   // isLoading is true only during the very first fix (watcher not yet fired once).
   const isLoading = status === "init" || (isRefreshing && !location);
 
-  console.info("[GEO]", JSON.stringify({
-    status,
-    accuracy: location?.accuracy?.toFixed(1) ?? "?",
-    distance,
-    isInside,
-    age: location ? Date.now() - location.timestamp : -1,
-    flags: allFlags,
-  }));
+  // Debug log only when GPS-relevant values change, not on every render.
+  useEffect(() => {
+    console.info("[GEO]", JSON.stringify({
+      status,
+      accuracy: location?.accuracy?.toFixed(1) ?? "?",
+      distance,
+      isInside,
+      age: location ? Date.now() - location.timestamp : -1,
+      flags: allFlags,
+    }));
+  }, [status, distance, isInside, location?.accuracy, allFlags.length]);
 
   return {
     /** Latest GPS fix (compatible with Location.LocationObjectCoords latitude/longitude fields). */

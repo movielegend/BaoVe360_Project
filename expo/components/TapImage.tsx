@@ -1,4 +1,4 @@
-import Colors from "@/constants/colors";
+import { Colors } from "@/constants/theme";
 import { getValidImageUri } from "@/utils/helpers";
 import { X, ZoomIn } from "lucide-react-native";
 import React, { useState } from "react";
@@ -91,7 +91,7 @@ const styles = StyleSheet.create({
     top: 52,
     left: 20,
     right: 56,
-    color: Colors.text,
+    color: Colors.textInvert,
     fontSize: 14,
     fontWeight: "600" as const,
   },

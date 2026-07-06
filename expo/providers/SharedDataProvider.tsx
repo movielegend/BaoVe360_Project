@@ -11,7 +11,6 @@ export interface StoredUser {
   userCode: string;
   name: string;
   phone: string;
-  password: string;
   idCard: string;
   role: UserRole;
   title: string;
@@ -85,11 +84,15 @@ export interface AppNotification {
     | "dispatch"
     | "broadcast"
     | "equipment_report"
+    | "equipment_assign"
+    | "equipment_return"
     | "shift"
     | "equipment"
     | "salary"
     | "target"
-    | "inventory";
+    | "inventory"
+    | "task"
+    | "request";
   isRead: boolean;
   createdAt: string;
   payload?: Record<string, string | number | boolean>;
@@ -103,7 +106,6 @@ const ADMIN_SEED: StoredUser = {
   userCode: "ADMIN001",
   name: "Quản Trị Viên",
   phone: "0909888888",
-  password: "admin123",
   idCard: "079202009999",
   role: "admin",
   title: "Giám đốc",
@@ -154,7 +156,16 @@ export const [SharedDataProvider, useSharedData] = createContextHook(() => {
         if (raw) {
           try {
             const parsed = JSON.parse(raw) as PersistedState;
-            setState({ ...DEFAULT_STATE, ...parsed });
+            // BUG-06: dọn thông báo trùng dbId đã tích lũy trước khi có dedup (giữ bản đầu tiên).
+            const seen = new Set<string | number | boolean>();
+            const dedupedNotifs = (parsed.notifications ?? []).filter((n) => {
+              const dbId = n.payload?.dbId;
+              if (dbId == null) return true;
+              if (seen.has(dbId)) return false;
+              seen.add(dbId);
+              return true;
+            });
+            setState({ ...DEFAULT_STATE, ...parsed, notifications: dedupedNotifs });
           } catch {
             setState(DEFAULT_STATE);
           }
@@ -177,8 +188,18 @@ export const [SharedDataProvider, useSharedData] = createContextHook(() => {
         createdAt: new Date().toLocaleString("vi-VN"),
         isRead: false,
       };
-      setState((s) => ({ ...s, notifications: [item, ...s.notifications] }));
-      notify({ title: n.title, message: n.message }).catch(() => {});
+      // BUG-06: dedup theo dbId từ backend. Cùng một thông báo server (mở lại app,
+      // nhiều thiết bị, socket + fetch trùng) chỉ được thêm/kêu chuông đúng 1 lần.
+      const dbId = n.payload?.dbId;
+      let isDuplicate = false;
+      setState((s) => {
+        if (dbId != null && s.notifications.some((x) => x.payload?.dbId === dbId)) {
+          isDuplicate = true;
+          return s;
+        }
+        return { ...s, notifications: [item, ...s.notifications] };
+      });
+      if (!isDuplicate) notify({ title: n.title, message: n.message }).catch(() => {});
       return item;
     },
     []
@@ -298,7 +319,6 @@ export const [SharedDataProvider, useSharedData] = createContextHook(() => {
           userCode,
           name: reg.fullName,
           phone: reg.phone,
-          password: reg.password,
           idCard: reg.idCard,
           role: "employee",
           title: "Nhân viên bảo vệ",
@@ -365,7 +385,6 @@ export const [SharedDataProvider, useSharedData] = createContextHook(() => {
       if (!r) return s;
       const matched = s.users.find((u) => u.phone === r.phone && u.idCard === r.idCard);
       if (!matched) return s;
-      const updatedUsers = s.users.map((u) => (u.id === matched.id ? { ...u, password: r.newPassword } : u));
       const note: AppNotification = {
         id: `${Date.now()}`,
         toUserId: matched.id,
@@ -377,22 +396,10 @@ export const [SharedDataProvider, useSharedData] = createContextHook(() => {
       };
       return {
         ...s,
-        users: updatedUsers,
         passwordResets: s.passwordResets.map((x) => (x.id === id ? { ...x, status: "approved" } : x)),
         notifications: [note, ...s.notifications],
       };
     });
-  }, []);
-
-  const changeUserPassword = useCallback((userId: string, oldPwd: string, newPwd: string): boolean => {
-    let success = false;
-    setState((s) => {
-      const u = s.users.find((x) => x.id === userId);
-      if (!u || u.password !== oldPwd) return s;
-      success = true;
-      return { ...s, users: s.users.map((x) => (x.id === userId ? { ...x, password: newPwd } : x)) };
-    });
-    return success;
   }, []);
 
   const upsertUser = useCallback((u: StoredUser) => {
@@ -534,7 +541,6 @@ export const [SharedDataProvider, useSharedData] = createContextHook(() => {
       rejectRegistration,
       submitPasswordReset,
       approvePasswordReset,
-      changeUserPassword,
       upsertUser,
       deleteUser,
       upsertTarget,
@@ -561,7 +567,6 @@ export const [SharedDataProvider, useSharedData] = createContextHook(() => {
       rejectRegistration,
       submitPasswordReset,
       approvePasswordReset,
-      changeUserPassword,
       upsertUser,
       deleteUser,
       upsertTarget,

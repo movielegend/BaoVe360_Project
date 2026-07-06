@@ -1,4 +1,5 @@
-import Colors from "@/constants/colors";
+import { Colors, Spacing, Radius, Shadow } from "@/constants/theme";
+import { LinearGradient } from "expo-linear-gradient";
 import { API } from "@/constants/api";
 import TapImage from "@/components/TapImage";
 import { useFocusEffect } from "expo-router";
@@ -118,7 +119,7 @@ export default function EquipmentScreen() {
       formData.append("equipmentName", selectedItem.name);
       formData.append("reportType", reportType);
       if (reportNote.trim()) formData.append("note", reportNote.trim());
-      
+
       if (photoUri) {
         const file = {
           uri: photoUri,
@@ -137,7 +138,7 @@ export default function EquipmentScreen() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Gửi báo cáo thất bại");
-      
+
       Alert.alert("Thành công", `Báo cáo ${selectedItem.name} đã được gửi đến quản lý.`);
       setModalVisible(false);
     } catch (e: any) {
@@ -170,10 +171,10 @@ export default function EquipmentScreen() {
     <View style={styles.container}>
     <MLWatermark />
     <ScrollView contentContainerStyle={styles.scroll}>
-      <View style={styles.header}>
+      <LinearGradient colors={Colors.gradientPrimary} style={styles.header}>
         <Text style={styles.headerTitle}>Tủ đồ & Tài sản</Text>
         <Text style={styles.headerSubtitle}>Công cụ hỗ trợ đang được giao</Text>
-      </View>
+      </LinearGradient>
 
       {isLoadingEquipment ? (
         <View style={styles.loadingContainer}>
@@ -308,24 +309,24 @@ export default function EquipmentScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
+  container: { flex: 1, backgroundColor: Colors.background },
   scroll: { paddingBottom: 24 },
   loadingContainer: { padding: 48, alignItems: "center" },
   loadingText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
   emptyContainer: { padding: 32, alignItems: "center" },
   emptyText: { color: Colors.textMuted, marginTop: 12, textAlign: "center" },
   header: { paddingHorizontal: 16, paddingTop: 20, paddingBottom: 12 },
-  headerTitle: { fontSize: 22, fontWeight: "800" as const, color: Colors.text },
-  headerSubtitle: { fontSize: 14, color: Colors.textMuted, marginTop: 2 },
-  statsRow: { flexDirection: "row", gap: 10, marginHorizontal: 16, marginBottom: 16 },
-  statBox: { flex: 1, backgroundColor: Colors.surface, borderRadius: 14, paddingVertical: 14, alignItems: "center", borderWidth: 1, borderColor: Colors.border },
+  headerTitle: { fontSize: 22, fontWeight: "800" as const, color: Colors.textInvert },
+  headerSubtitle: { fontSize: 14, color: "rgba(255,255,255,0.75)", marginTop: 2 },
+  statsRow: { flexDirection: "row", gap: 10, marginHorizontal: 16, marginBottom: 16, marginTop: 16 },
+  statBox: { flex: 1, backgroundColor: Colors.card, borderRadius: Radius.md, paddingVertical: 14, alignItems: "center", borderWidth: 1, borderColor: Colors.border, ...Shadow.sm },
   statNumber: { fontSize: 20, fontWeight: "800" as const, color: Colors.secondary },
   statLabel: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
   section: { marginHorizontal: 16 },
   sectionTitle: { fontSize: 16, fontWeight: "700" as const, color: Colors.text, marginBottom: 12 },
-  itemCard: { backgroundColor: Colors.surface, borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border },
+  itemCard: { backgroundColor: Colors.card, borderRadius: Radius.md, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border, ...Shadow.sm },
   itemRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-  itemIcon: { width: 44, height: 44, borderRadius: 12, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
+  itemIcon: { width: 44, height: 44, borderRadius: 12, backgroundColor: Colors.surface, alignItems: "center", justifyContent: "center" },
   itemImage: { width: 44, height: 44, borderRadius: 12, resizeMode: "cover" },
   itemInfo: { flex: 1, gap: 2 },
   itemName: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
@@ -334,25 +335,25 @@ const styles = StyleSheet.create({
   statusBadge: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: "rgba(42,157,143,0.15)" },
   activeBadge: {},
   statusLabel: { fontSize: 11, fontWeight: "700" as const, color: Colors.success },
-  reportBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: "rgba(230,57,70,0.1)", borderWidth: 1, borderColor: "rgba(230,57,70,0.2)" },
+  reportBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 12, paddingVertical: 10, borderRadius: Radius.sm, backgroundColor: "rgba(230,57,70,0.1)", borderWidth: 1, borderColor: "rgba(230,57,70,0.2)" },
   reportText: { color: Colors.danger, fontSize: 13, fontWeight: "600" as const },
-  receiveBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: Colors.secondary, marginHorizontal: 16, marginTop: 8, paddingVertical: 16, borderRadius: 14 },
+  receiveBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: Colors.secondary, marginHorizontal: 16, marginTop: 8, paddingVertical: 16, borderRadius: Radius.md },
   receiveText: { color: "#fff", fontSize: 15, fontWeight: "700" as const },
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" },
-  modalContent: { backgroundColor: Colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 40 },
+  modalContent: { backgroundColor: Colors.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 40 },
   modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
   modalTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
   itemLabel: { fontSize: 14, color: Colors.textMuted, marginBottom: 12 },
   itemHighlight: { color: Colors.text, fontWeight: "700" as const },
   typeRow: { flexDirection: "row", gap: 10, marginBottom: 12 },
-  typeBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 12, borderRadius: 12, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
+  typeBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 12, borderRadius: 12, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border },
   typeBtnActive: { backgroundColor: Colors.danger, borderColor: Colors.danger },
   typeText: { fontSize: 14, fontWeight: "600" as const, color: Colors.text },
   typeTextActive: { color: "#fff" },
   modalLabel: { fontSize: 14, fontWeight: "600" as const, color: Colors.text, marginBottom: 6, marginTop: 4 },
-  modalInput: { backgroundColor: Colors.surfaceLight, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, color: Colors.text, fontSize: 15, borderWidth: 1, borderColor: Colors.border },
+  modalInput: { backgroundColor: Colors.surface, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, color: Colors.text, fontSize: 15, borderWidth: 1, borderColor: Colors.border },
   textArea: { height: 80, textAlignVertical: "top" },
-  cameraBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: Colors.surfaceLight, paddingVertical: 14, borderRadius: 12, marginTop: 12, borderWidth: 1, borderColor: Colors.border },
+  cameraBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: Colors.surface, paddingVertical: 14, borderRadius: 12, marginTop: 12, borderWidth: 1, borderColor: Colors.border },
   cameraBtnText: { color: Colors.text, fontSize: 14, fontWeight: "600" as const },
   photoPreview: { width: "100%", height: 200, borderRadius: 12, marginTop: 12, overflow: "hidden", position: "relative" },
   photoImage: { width: "100%", height: "100%", resizeMode: "cover" },

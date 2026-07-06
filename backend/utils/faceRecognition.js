@@ -13,9 +13,10 @@
 // produce different embeddings even for the same person.
 // ============================================================
 
-const fs   = require('fs');
-const path = require('path');
-const sharp = require('sharp');
+const fs     = require('fs');
+const path   = require('path');
+const sharp  = require('sharp');
+const logger = require('./logger');
 
 const faceApiPackageDir = path.dirname(require.resolve('@vladmandic/face-api/package.json'));
 const faceapi = require(path.join(faceApiPackageDir, 'dist', 'face-api.node-wasm.js'));
@@ -240,12 +241,13 @@ async function measureFaceQuality(preprocessedBuffer, detection, pose, imageWidt
 
   const blurVariance = calculateLaplacianVariance(data, info.width, info.height);
 
+  const effectiveMinConf = options.allowTurnedFace ? 0.70 : MIN_FACE_CONFIDENCE;
   const effectiveMinArea = options.allowTurnedFace ? MIN_FACE_AREA_RATIO * 0.5  : MIN_FACE_AREA_RATIO;
   const effectiveMinSide = options.allowTurnedFace ? Math.round(MIN_FACE_SIDE_PX * 0.65) : MIN_FACE_SIDE_PX;
   const effectiveMaxRoll = options.allowTurnedFace ? MAX_ROLL_DEGREES * 1.5 : MAX_ROLL_DEGREES;
 
   const failures = [];
-  if (detection.detection.score < MIN_FACE_CONFIDENCE) failures.push('LOW_FACE_CONFIDENCE');
+  if (detection.detection.score < effectiveMinConf) failures.push('LOW_FACE_CONFIDENCE');
   if (faceAreaRatio < effectiveMinArea || box.width < effectiveMinSide || box.height < effectiveMinSide) {
     failures.push('FACE_TOO_SMALL');
   }
@@ -292,12 +294,13 @@ async function analyzeFaceBuffer(imageBuffer, options = {}) {
 
     if (detections.length !== 1) {
       const reason = detections.length === 0 ? 'NO_FACE' : 'MULTIPLE_FACES';
-      console.info('[FACE_QUALITY_REJECT]', JSON.stringify({
+      logger.info({
+        tag:            '[FACE_QUALITY_REJECT]',
         rejectReason:   reason,
         faceCount:      detections.length,
         faceConfidence: Number((detections[0]?.detection?.score || 0).toFixed(4)),
         imageSize:      `${width}×${height}`,
-      }));
+      });
       return { ok: false, faceCount: detections.length, faceConfidence: detections[0]?.detection?.score || 0, reason };
     }
 
@@ -315,7 +318,8 @@ async function analyzeFaceBuffer(imageBuffer, options = {}) {
     }
 
     if (!quality.ok) {
-      console.info('[FACE_QUALITY_REJECT]', JSON.stringify({
+      logger.info({
+        tag:            '[FACE_QUALITY_REJECT]',
         rejectReason:   quality.failures[0],
         allFailures:    quality.failures,
         faceCount:      1,
@@ -326,7 +330,7 @@ async function analyzeFaceBuffer(imageBuffer, options = {}) {
         yaw:            Number(quality.yaw.toFixed(4)),
         roll:           Number(quality.roll.toFixed(2)),
         imageSize:      `${width}×${height}`,
-      }));
+      });
     }
 
     return {
@@ -348,6 +352,49 @@ async function analyzeFacePhoto(photoUri, uploadDir, options) {
   const buffer = bufferFromPhotoInput(photoUri, uploadDir);
   if (!buffer?.length) return { ok: false, faceCount: 0, reason: 'INVALID_IMAGE' };
   return analyzeFaceBuffer(buffer, options);
+}
+
+/**
+ * Like analyzeFaceBuffer but skips the preprocessing step — caller must have
+ * already called preprocessBuffer(). Use when preprocessing multiple images
+ * in parallel before sequential TF inference.
+ */
+async function analyzePreprocessedFaceBuffer(preprocessedBuffer, options = {}) {
+  await ensureModels();
+  const { tensor, width, height } = await imageBufferToTensor(preprocessedBuffer);
+  try {
+    const detections = await faceapi
+      .detectAllFaces(tensor, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }))
+      .withFaceLandmarks()
+      .withFaceDescriptors();
+
+    if (detections.length !== 1) {
+      const reason = detections.length === 0 ? 'NO_FACE' : 'MULTIPLE_FACES';
+      return { ok: false, faceCount: detections.length, faceConfidence: detections[0]?.detection?.score || 0, reason };
+    }
+
+    const detection = detections[0];
+    const pose      = calculatePose(detection.landmarks);
+    const quality   = await measureFaceQuality(preprocessedBuffer, detection, pose, width, height, options);
+
+    if (!options.allowTurnedFace && Math.abs(pose.yaw) > MAX_NEUTRAL_YAW) {
+      quality.ok = false;
+      if (!quality.failures.includes('FACE_YAW_TOO_HIGH')) quality.failures.push('FACE_YAW_TOO_HIGH');
+    }
+
+    return {
+      ok:             quality.ok,
+      faceCount:      1,
+      faceConfidence: detection.detection.score,
+      embedding:      Array.from(detection.descriptor),
+      model:          FACE_MODEL,
+      pose,
+      quality,
+      reason:         quality.ok ? 'OK' : quality.failures[0],
+    };
+  } finally {
+    tensor.dispose();
+  }
 }
 
 async function computeEmbeddingFromBuffer(imageBuffer, options = {}) {
@@ -372,6 +419,7 @@ module.exports = {
   MAX_ROLL_DEGREES,
   preprocessBuffer,
   analyzeFaceBuffer,
+  analyzePreprocessedFaceBuffer,
   analyzeFacePhoto,
   computeEmbeddingFromBuffer,
   computeEmbeddingFromPhoto,

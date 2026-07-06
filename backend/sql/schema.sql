@@ -24,7 +24,6 @@ CREATE TABLE Users (
     avatar NVARCHAR(500) NULL,
     role NVARCHAR(20) NOT NULL DEFAULT 'employee',
     title NVARCHAR(50) NULL,
-    team NVARCHAR(100) NULL,
     joinDate DATE NULL,
     allowanceCoefficient DECIMAL(3,2) DEFAULT 1.00,
     status NVARCHAR(20) DEFAULT 'pending',
@@ -297,6 +296,9 @@ GO
 
 -- ============================================
 -- 13. BANG BAO CAO THIET BI (EquipmentReport)
+-- DEPRECATED: Trùng lặp với EquipmentReports (bảng 9 phía trên).
+-- Sẽ bị xóa trong Sprint 10 (Database Cleanup).
+-- Dùng bảng EquipmentReports thay thế.
 -- ============================================
 CREATE TABLE EquipmentReport (
     id INT IDENTITY(1,1) PRIMARY KEY,
@@ -344,20 +346,20 @@ GO
 -- ============================================
 
 -- Admin account
-INSERT INTO Users (userCode, fullName, phone, passwordHash, idCard, role, title, team, joinDate, status, isActive)
-VALUES ('ADMIN001', N'Qu?n Tr? Viên', '0909888888', '$2a$10$N9qo8uLOickgx2ZMRZoMy.Mqr5J5O4hQ4WzK1FqyL7WZ8T1YvG1K2', '079202009999', 'admin', N'Giám d?c', N'Ban Qu?n Tr?', '2020-01-01', 'approved', 1);
+INSERT INTO Users (userCode, fullName, phone, passwordHash, idCard, role, title, joinDate, status, isActive)
+VALUES ('ADMIN001', N'Qu?n Tr? Viên', '0909888888', '$2a$10$N9qo8uLOickgx2ZMRZoMy.Mqr5J5O4hQ4WzK1FqyL7WZ8T1YvG1K2', '079202009999', 'admin', N'Giám d?c', '2020-01-01', 'approved', 1);
 
 -- Employee 1 - Can check in (within target area)
-INSERT INTO Users (userCode, fullName, phone, passwordHash, idCard, role, title, team, joinDate, status, isActive)
-VALUES ('NV001', N'Nguy?n Van An', '0909123456', '$2a$10$N9qo8uLOickgx2ZMRZoMy.Mqr5J5O4hQ4WzK1FqyL7WZ8T1YvG1K2', '079202001234', 'employee', N'Nhân viên b?o v?', N'Ð?i 1 - Khu v?c Qu?n 1', '2023-03-15', 'approved', 1);
+INSERT INTO Users (userCode, fullName, phone, passwordHash, idCard, role, title, joinDate, status, isActive)
+VALUES ('NV001', N'Nguy?n Van An', '0909123456', '$2a$10$N9qo8uLOickgx2ZMRZoMy.Mqr5J5O4hQ4WzK1FqyL7WZ8T1YvG1K2', '079202001234', 'employee', N'Nhân viên b?o v?', '2023-03-15', 'approved', 1);
 
 -- Employee 2 - Cannot check in (outside target area)
-INSERT INTO Users (userCode, fullName, phone, passwordHash, idCard, role, title, team, joinDate, status, isActive)
-VALUES ('NV002', N'Tr?n Van Bình', '0909234567', '$2a$10$N9qo8uLOickgx2ZMRZoMy.Mqr5J5O4hQ4WzK1FqyL7WZ8T1YvG1K2', '079202005678', 'employee', N'Nhân viên b?o v?', N'Ð?i 1 - Khu v?c Qu?n 1', '2023-06-20', 'approved', 1);
+INSERT INTO Users (userCode, fullName, phone, passwordHash, idCard, role, title, joinDate, status, isActive)
+VALUES ('NV002', N'Tr?n Van Bình', '0909234567', '$2a$10$N9qo8uLOickgx2ZMRZoMy.Mqr5J5O4hQ4WzK1FqyL7WZ8T1YvG1K2', '079202005678', 'employee', N'Nhân viên b?o v?', '2023-06-20', 'approved', 1);
 
 -- Employee 3 - Team lead
-INSERT INTO Users (userCode, fullName, phone, passwordHash, idCard, role, title, team, joinDate, allowanceCoefficient, status, isActive)
-VALUES ('NV003', N'Lê Th? C?m', '0909345678', '$2a$10$N9qo8uLOickgx2ZMRZoMy.Mqr5J5O4hQ4WzK1FqyL7WZ8T1YvG1K2', '079202003456', 'employee', N'Ð?i tru?ng', N'Ð?i 1 - Khu v?c Qu?n 1', '2022-01-10', 1.20, 'approved', 1);
+INSERT INTO Users (userCode, fullName, phone, passwordHash, idCard, role, title, joinDate, allowanceCoefficient, status, isActive)
+VALUES ('NV003', N'Lê Th? C?m', '0909345678', '$2a$10$N9qo8uLOickgx2ZMRZoMy.Mqr5J5O4hQ4WzK1FqyL7WZ8T1YvG1K2', '079202003456', 'employee', N'Ð?i tru?ng', '2022-01-10', 1.20, 'approved', 1);
 GO
 
 -- Targets with 2 coordinates

@@ -9,6 +9,7 @@
  */
 
 const nodemailer = require('nodemailer');
+const logger     = require('./logger');
 
 let transporter = null;
 
@@ -169,10 +170,10 @@ async function sendOtpEmail(to, code) {
   if (process.env.SENDGRID_API_KEY) {
     try {
       const result = await sendViaSendGrid(email, code);
-      console.log(`[Email] SendGrid → ${email}`);
+      logger.info({ tag: '[EMAIL]', msg: 'sent via SendGrid', email });
       return { ...result, delivered: true };
     } catch (e) {
-      console.error('[Email SendGrid]', e.message);
+      logger.error({ tag: '[EMAIL]', msg: 'SendGrid failed', err: e });
       throw e;
     }
   }
@@ -180,25 +181,25 @@ async function sendOtpEmail(to, code) {
   if (process.env.RESEND_API_KEY) {
     try {
       const result = await sendViaResend(email, code);
-      console.log(`[Email] Resend → ${email}`);
+      logger.info({ tag: '[EMAIL]', msg: 'sent via Resend', email });
       return { ...result, delivered: true };
     } catch (e) {
-      console.error('[Email Resend]', e.message);
+      logger.error({ tag: '[EMAIL]', msg: 'Resend failed', err: e });
       throw e;
     }
   }
 
   const smtpResult = await sendViaSmtp(email, code).catch((e) => {
-    console.error('[Email SMTP]', e.message);
+    logger.error({ tag: '[EMAIL]', msg: 'SMTP failed', err: e });
     return null;
   });
   if (smtpResult) {
-    console.log(`[Email] SMTP → ${email}`);
+    logger.info({ tag: '[EMAIL]', msg: 'sent via SMTP', email });
     return { ...smtpResult, delivered: true };
   }
 
   if (process.env.OTP_ALLOW_CONSOLE === '1') {
-    console.log(`[Email DEV] OTP gửi tới ${email}: ${code}`);
+    logger.info({ tag: '[EMAIL_DEV]', msg: 'OTP console fallback', email, code });
     return { provider: 'console', delivered: false };
   }
 

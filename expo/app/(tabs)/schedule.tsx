@@ -1,7 +1,9 @@
-import Colors from "@/constants/colors";
+import { Colors } from "@/constants/theme";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRealtimeData } from "@/hooks/useRealtimeData";
 import { useFocusEffect } from "expo-router";
+import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import React, { useState, useCallback } from "react";
 import {
   View,
@@ -58,6 +60,7 @@ interface MonthlyAssignment {
 
 export default function ScheduleScreen() {
   const { user } = useAuth();
+  const insets = useSafeAreaInsets();
   const [requests, setRequests] = useState<Request[]>([]);
   const [monthlyAssignment, setMonthlyAssignment] = useState<MonthlyAssignment | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -174,7 +177,7 @@ export default function ScheduleScreen() {
   };
 
   const getShiftColor = (isNight: boolean) => {
-    return isNight ? Colors.accent : Colors.secondary;
+    return isNight ? Colors.warning : Colors.secondary;
   };
 
   if (isLoading) {
@@ -189,11 +192,17 @@ export default function ScheduleScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
+      <LinearGradient
+        colors={['#4F46E5', '#7C3AED']}
+        style={[styles.header, { paddingTop: insets.top + 12 }]}
+        start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+      >
+        <View style={styles.headerCircle} />
+        <CalendarDays size={28} color="rgba(255,255,255,0.85)" />
+        <Text style={styles.headerTitle}>Lịch làm việc</Text>
+        <Text style={styles.headerTime}>Tháng {selectedMonth}/{selectedYear}</Text>
+      </LinearGradient>
       <ScrollView contentContainerStyle={styles.scroll}>
-        <View style={styles.header}>
-          <Text style={styles.headerTitle}>Lịch làm việc</Text>
-          <Text style={styles.headerTime}>Tháng {selectedMonth}/{selectedYear}</Text>
-        </View>
 
         <View style={styles.monthSelector}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pickerScroll} contentContainerStyle={styles.pickerContent}>
@@ -229,7 +238,7 @@ export default function ScheduleScreen() {
                 { 
                   borderLeftWidth: 4, 
                   borderLeftColor: getShiftColor(!!monthlyAssignment.isNightShift),
-                  backgroundColor: Colors.surface 
+                  backgroundColor: Colors.card
                 }
               ]}
             >
@@ -251,7 +260,7 @@ export default function ScheduleScreen() {
                   </View>
                 )}
                 <View style={styles.overtimeDetail}>
-                  <Clock size={14} color={Colors.accent} />
+                  <Clock size={14} color={Colors.warning} />
                   <Text style={styles.overtimeText}>
                     Tăng ca: {monthlyAssignment.overtimeHours || 0} giờ/tháng
                   </Text>
@@ -372,25 +381,32 @@ export default function ScheduleScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
+  container: { flex: 1, backgroundColor: Colors.background},
   scroll: { paddingBottom: 32 },
-  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.primary },
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.background},
   loadingText: { marginTop: 12, color: Colors.textMuted, fontSize: 15 },
   
   header: {
-    paddingHorizontal: 16,
-    paddingTop: 20,
-    paddingBottom: 12,
+    paddingHorizontal: 20,
+    paddingBottom: 20,
+    alignItems: 'center',
+    gap: 4,
+    overflow: 'hidden',
+  },
+  headerCircle: {
+    position: 'absolute', top: -40, right: -40,
+    width: 160, height: 160, borderRadius: 80,
+    backgroundColor: 'rgba(255,255,255,0.08)',
   },
   headerTitle: {
     fontSize: 22,
     fontWeight: '800' as const,
-    color: Colors.text,
+    color: '#fff',
+    marginTop: 6,
   },
   headerTime: {
     fontSize: 14,
-    color: Colors.secondary,
-    marginTop: 4,
+    color: 'rgba(255,255,255,0.75)',
     fontWeight: '600' as const,
   },
 
@@ -409,7 +425,7 @@ const styles = StyleSheet.create({
   pickerItemText: { fontSize: 15, color: Colors.textMuted, fontWeight: '500' },
   pickerItemTextActive: { color: Colors.secondary, fontWeight: '700' },
 
-  section: { marginHorizontal: 16, marginBottom: 20, backgroundColor: Colors.surface, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: Colors.border },
+  section: { marginHorizontal: 16, marginBottom: 20, backgroundColor: Colors.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: Colors.border },
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   sectionTitle: { fontSize: 16, fontWeight: '700' as const, color: Colors.text, marginBottom: 12 },
 
@@ -430,10 +446,10 @@ const styles = StyleSheet.create({
   targetDetail: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
   targetText: { fontSize: 14, color: Colors.secondary, fontWeight: '600' as const },
   overtimeDetail: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingVertical: 6, paddingHorizontal: 10, backgroundColor: 'rgba(255, 152, 0, 0.1)', borderRadius: 8 },
-  overtimeText: { fontSize: 14, color: Colors.accent, fontWeight: '700' as const },
+  overtimeText: { fontSize: 14, color: Colors.warning, fontWeight: '700' as const },
 
   emptyCard: {
-    backgroundColor: Colors.surfaceLight,
+    backgroundColor: Colors.surface,
     borderRadius: 14,
     padding: 24,
     borderWidth: 1,
@@ -454,7 +470,7 @@ const styles = StyleSheet.create({
   addButtonText: { color: '#fff', fontSize: 14, fontWeight: '700' as const },
 
   requestCard: {
-    backgroundColor: Colors.surfaceLight,
+    backgroundColor: Colors.surface,
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
@@ -474,7 +490,7 @@ const styles = StyleSheet.create({
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'flex-end' },
   modalContainer: { flex: 1, justifyContent: 'flex-end' },
   modalContent: {
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.card,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 20,
@@ -484,7 +500,7 @@ const styles = StyleSheet.create({
   modalTitle: { fontSize: 18, fontWeight: '800' as const, color: Colors.text },
   modalLabel: { fontSize: 14, fontWeight: '600' as const, color: Colors.text, marginTop: 12, marginBottom: 6 },
   modalInput: {
-    backgroundColor: Colors.surfaceLight,
+    backgroundColor: Colors.surface,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
@@ -499,7 +515,7 @@ const styles = StyleSheet.create({
   requestTypeOption: {
     paddingHorizontal: 12,
     paddingVertical: 8,
-    backgroundColor: Colors.surfaceLight,
+    backgroundColor: Colors.surface,
     borderRadius: 10,
     borderWidth: 2,
     borderColor: Colors.border

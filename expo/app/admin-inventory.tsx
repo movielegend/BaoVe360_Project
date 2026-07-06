@@ -1,5 +1,7 @@
 import MLWatermark from "@/components/MLWatermark";
-import Colors from "@/constants/colors";
+import { Colors } from "@/constants/theme";
+import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter } from "expo-router";
 import { useFocusEffect } from "expo-router";
@@ -44,6 +46,7 @@ interface EmployeeItem {
 
 export default function AdminInventoryScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user, isAdmin, isLeader } = useAuth();
   const [filter, setFilter] = useState<"all" | "assigned" | "available" | "damaged">("all");
   const [items, setItems] = useState<InventoryItem[]>([]);
@@ -365,14 +368,14 @@ export default function AdminInventoryScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color={Colors.text} /></TouchableOpacity>
+      <LinearGradient colors={[Colors.secondary, Colors.secondaryDark]} style={[styles.header, { paddingTop: insets.top + 12 }]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color="#fff" /></TouchableOpacity>
         <Text style={styles.headerTitle}>Quản lý kho & CCHT</Text>
         <View style={{ flexDirection: "row", gap: 4 }}>
-          <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}><Home size={22} color={Colors.text} /></TouchableOpacity>
-          {isAdmin && <TouchableOpacity onPress={openCreate} style={styles.iconBtn}><Plus size={24} color={Colors.secondary} /></TouchableOpacity>}
+          <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}><Home size={22} color="#fff" /></TouchableOpacity>
+          {isAdmin && <TouchableOpacity onPress={openCreate} style={styles.iconBtn}><Plus size={24} color="#fff" /></TouchableOpacity>}
         </View>
-      </View>
+      </LinearGradient>
 
       <View style={styles.filterRow}>
         {(["all", "assigned", "available", "damaged"] as const).map((f) => (
@@ -552,12 +555,12 @@ function Field({ label, value, onChange }: { label: string; value: string; onCha
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  unauthorized: { flex: 1, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
+  container: { flex: 1, backgroundColor: Colors.background },
+  unauthorized: { flex: 1, backgroundColor: Colors.background, alignItems: "center", justifyContent: "center" },
   unauthorizedText: { color: Colors.danger, fontSize: 16 },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 12 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingBottom: 12 },
   iconBtn: { padding: 6 },
-  headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
+  headerTitle: { fontSize: 18, fontWeight: "800" as const, color: "#fff" },
   filterRow: { flexDirection: "row", gap: 8, marginHorizontal: 16, marginBottom: 12 },
   filterBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border },
   filterBtnActive: { backgroundColor: Colors.secondary, borderColor: Colors.secondary },
@@ -566,10 +569,10 @@ const styles = StyleSheet.create({
   loading: { flex: 1, alignItems: "center", justifyContent: "center", paddingTop: 24, gap: 10 },
   loadingText: { color: Colors.textMuted, fontSize: 13, fontWeight: "600" as const },
   list: { padding: 16, paddingBottom: 24 },
-  card: { backgroundColor: Colors.surface, borderRadius: 18, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 5 },
+  card: { backgroundColor: Colors.card, borderRadius: 18, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: Colors.border, shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 5 },
   cardRow: { flexDirection: "row", gap: 12 },
-  itemImage: { width: 70, height: 70, borderRadius: 12, backgroundColor: Colors.surfaceLight },
-  itemIcon: { width: 70, height: 70, borderRadius: 12, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
+  itemImage: { width: 70, height: 70, borderRadius: 12, backgroundColor: Colors.surface },
+  itemIcon: { width: 70, height: 70, borderRadius: 12, backgroundColor: Colors.surface, alignItems: "center", justifyContent: "center" },
   itemName: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
   itemCode: { fontSize: 12, color: Colors.textMuted },
   assignedRow: { flexDirection: "row", alignItems: "center", gap: 4 },
@@ -580,23 +583,23 @@ const styles = StyleSheet.create({
   badgeDamaged: { backgroundColor: "rgba(230,57,70,0.15)" },
   statusText: { fontSize: 11, fontWeight: "700" as const },
   actions: { flexDirection: "row", gap: 8, marginTop: 10 },
-  actionBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.surfaceLight, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: Colors.border },
+  actionBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.surface, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: Colors.border },
   actionText: { color: Colors.text, fontSize: 12, fontWeight: "700" as const },
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" },
-  modalCard: { backgroundColor: Colors.primary, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "92%" },
+  modalCard: { backgroundColor: Colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "92%" },
   modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderBottomWidth: 1, borderBottomColor: Colors.border },
   modalTitle: { fontSize: 16, fontWeight: "800" as const, color: Colors.text },
   modalSubTitle: { marginTop: 4, fontSize: 12, color: Colors.textMuted, fontWeight: "600" as const },
   fieldLabel: { fontSize: 12, color: Colors.textMuted, marginTop: 4 },
-  input: { backgroundColor: Colors.surfaceLight, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: Colors.text, fontSize: 14, borderWidth: 1, borderColor: Colors.border },
+  input: { backgroundColor: Colors.surface, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: Colors.text, fontSize: 14, borderWidth: 1, borderColor: Colors.border },
   imagePickRow: { flexDirection: "row", gap: 8 },
-  pickBtn: { flex: 1, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border, borderRadius: 10, paddingVertical: 12, alignItems: "center", justifyContent: "center" },
+  pickBtn: { flex: 1, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border, borderRadius: 10, paddingVertical: 12, alignItems: "center", justifyContent: "center" },
   pickText: { color: Colors.text, fontSize: 13, fontWeight: "700" as const },
   clearBtn: { backgroundColor: "rgba(230,57,70,0.1)", borderWidth: 1, borderColor: "rgba(230,57,70,0.2)", borderRadius: 10, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
   clearText: { color: Colors.danger, fontSize: 13, fontWeight: "700" as const },
-  previewImage: { width: "100%", height: 200, borderRadius: 12, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
+  previewImage: { width: "100%", height: 200, borderRadius: 12, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border },
   toggleRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
-  toggleBtn: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
+  toggleBtn: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border },
   toggleBtnActive: { borderColor: Colors.secondary, backgroundColor: "rgba(37,99,235,0.1)" },
   toggleText: { fontSize: 13, color: Colors.textMuted, fontWeight: "600" as const },
   toggleTextActive: { color: Colors.secondary },
@@ -604,7 +607,7 @@ const styles = StyleSheet.create({
   saveText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
   loadingInline: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 },
   empList: { maxHeight: 360 },
-  empRow: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 12, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border, marginBottom: 8 },
+  empRow: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 12, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border, marginBottom: 8 },
   empRowActive: { backgroundColor: Colors.secondary, borderColor: Colors.secondary },
   empAvatar: { width: 34, height: 34, borderRadius: 12, backgroundColor: "rgba(37,99,235,0.12)", alignItems: "center", justifyContent: "center" },
   empName: { fontSize: 14, fontWeight: "800" as const, color: Colors.text },

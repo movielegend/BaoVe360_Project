@@ -1,7 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from "react";
+import { Platform, Alert } from "react-native";
 import { API } from "@/constants/api";
 import * as Location from "expo-location";
+import * as Notifications from "expo-notifications";
+import { installAuthInterceptor, setSessionRevokedHandler } from "@/utils/authInterceptor";
 
 export type UserRole = "admin" | "employee" | "leader";
 
@@ -14,7 +17,8 @@ export interface User {
   idCard: string;
   role: UserRole;
   title: string;
-  team: string;
+  departmentId?: number | null;
+  departmentName?: string | null;
   joinDate: string;
   avatar: string | null;
   token?: string;
@@ -205,7 +209,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (phone: string, password: string) => {
-      console.log("🔐 Đang đăng nhập với:", phone);
       setIsLoading(true);
       try {
         const response = await fetch(API.AUTH.LOGIN, {
@@ -217,9 +220,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           body: JSON.stringify({ phone, password }),
         });
 
-        console.log("📡 Response status:", response.status);
         const text = await response.text();
-        console.log("📡 Response raw:", text);
 
         let data;
         try {
@@ -239,16 +240,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           idCard: data.user.idCard,
           role: data.user.role as UserRole,
           title: data.user.title,
-          team: data.user.team,
+          departmentId: data.user.departmentId ?? null,
+          departmentName: data.user.departmentName ?? null,
           joinDate: data.user.joinDate,
           avatar: data.user.avatar,
           token: data.token,
         };
         await AsyncStorage.setItem("@auth_user", JSON.stringify(u));
         setUser(u);
-        console.log("✅ Đăng nhập thành công!");
+
+        // Register push token (fire-and-forget — don't block login)
+        registerPushToken(data.token).catch(() => {});
       } catch (error) {
-        console.error("❌ Lỗi đăng nhập:", error);
         throw error;
       } finally {
         setIsLoading(false);
@@ -257,11 +260,59 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     []
   );
 
+  async function registerPushToken(authToken: string) {
+    try {
+      const existing = await Notifications.getPermissionsAsync() as unknown as { granted: boolean };
+      let allowed = existing.granted;
+      if (!allowed) {
+        const requested = await Notifications.requestPermissionsAsync() as unknown as { granted: boolean };
+        allowed = requested.granted;
+      }
+      if (!allowed) return;
+
+      const tokenData = await Notifications.getExpoPushTokenAsync();
+      const pushToken = tokenData.data;
+
+      await fetch(API.PUSH_TOKEN, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({ token: pushToken, platform: Platform.OS }),
+      });
+    } catch {
+      // Non-fatal — push is optional
+    }
+  }
+
   const logout = useCallback(async () => {
     await stopLocationTracking();
+    // Deactivate push token before clearing auth
+    try {
+      const tokenData = await Notifications.getExpoPushTokenAsync().catch(() => null);
+      if (tokenData && user?.token) {
+        await fetch(API.PUSH_TOKEN, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${user.token}` },
+          body: JSON.stringify({ token: tokenData.data }),
+        }).catch(() => {});
+      }
+    } catch { /* non-fatal */ }
     await AsyncStorage.removeItem("@auth_user");
     setUser(null);
-  }, [stopLocationTracking]);
+  }, [stopLocationTracking, user]);
+
+  // SEC-03: bọc fetch một lần + đăng ký handler đăng xuất khi phiên bị thu hồi.
+  useEffect(() => {
+    installAuthInterceptor();
+    setSessionRevokedHandler(() => {
+      if (!userRef.current) return; // đã đăng xuất rồi thì bỏ qua
+      Alert.alert(
+        "Phiên đăng nhập kết thúc",
+        "Phiên của bạn đã bị thu hồi (do đổi mật khẩu hoặc quản trị viên thu hồi). Vui lòng đăng nhập lại."
+      );
+      logout();
+    });
+    return () => setSessionRevokedHandler(null);
+  }, [logout]);
 
   const changePassword = useCallback(
     async (oldPwd: string, newPwd: string) => {
@@ -276,6 +327,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Đổi mật khẩu thất bại");
+      // SEC-03: token cũ đã bị thu hồi; server cấp token mới cho thiết bị hiện tại.
+      // Lưu lại để phiên này tiếp tục hoạt động (các thiết bị khác vẫn bị đăng xuất).
+      if (data.token && user) {
+        const updated = { ...user, token: data.token };
+        await AsyncStorage.setItem("@auth_user", JSON.stringify(updated));
+        setUser(updated);
+      }
     },
     [user]
   );

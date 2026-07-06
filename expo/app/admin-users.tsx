@@ -1,5 +1,7 @@
 import MLWatermark from "@/components/MLWatermark";
-import Colors from "@/constants/colors";
+import { Colors } from "@/constants/theme";
+import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "@/providers/AuthProvider";
 import { useRouter } from "expo-router";
 import React, { useState, useEffect } from "react";
@@ -39,6 +41,7 @@ import {
 import { API } from "@/constants/api";
 import TapImage from "@/components/TapImage";
 import { getValidImageUri } from "@/utils/helpers";
+import DateTimePicker from "@react-native-community/datetimepicker";
 
 interface UserFromAPI {
   id: number;
@@ -49,7 +52,8 @@ interface UserFromAPI {
   idCard: string;
   role: string;
   title: string;
-  team: string;
+  departmentId?: number | null;
+  departmentName?: string | null;
   joinDate: string;
   avatar: string | null;
   status: string;
@@ -60,19 +64,52 @@ interface UserFromAPI {
   leaderId?: number | null;
 }
 
+interface DepartmentOption {
+  id: number;
+  name: string;
+}
+
+// Định dạng Date -> "YYYY-MM-DD"
+function fmtYMD(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+// Parse chuỗi joinDate -> Date (fallback: hôm nay) cho DateTimePicker native
+function parseJoinDate(s?: string | null): Date {
+  if (!s) return new Date();
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? new Date() : d;
+}
+
+// Style cho <input type="date"> trên web (react-native-web)
+const webDateInputStyle: any = {
+  backgroundColor: Colors.surface,
+  borderRadius: 10,
+  padding: "10px 12px",
+  color: Colors.text,
+  fontSize: 14,
+  border: `1px solid ${Colors.border}`,
+  width: "100%",
+  boxSizing: "border-box",
+};
+
 interface LeaderFromAPI {
   id: number;
   userCode: string;
   fullName: string;
   title: string;
-  team: string;
 }
 
 export default function AdminUsersScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user, isAdmin, isLeader } = useAuth();
   const [users, setUsers] = useState<UserFromAPI[]>([]);
   const [leaders, setLeaders] = useState<LeaderFromAPI[]>([]);
+  const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState<string>("");
   const [editing, setEditing] = useState<UserFromAPI | null>(null);
@@ -81,6 +118,7 @@ export default function AdminUsersScreen() {
   const [isSaving, setIsSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [detailUser, setDetailUser] = useState<UserFromAPI | null>(null);
+  const [showDatePicker, setShowDatePicker] = useState(false);
 
   const fetchUsers = async () => {
     try {
@@ -113,9 +151,30 @@ export default function AdminUsersScreen() {
     }
   };
 
+  const fetchDepartments = async () => {
+    if (!isAdmin) return;
+    try {
+      const response = await fetch(API.V2.DEPARTMENTS.LIST, {
+        headers: { "Authorization": `Bearer ${user?.token}` },
+      });
+      if (response.ok) {
+        const raw = await response.json();
+        setDepartments(
+          (Array.isArray(raw) ? raw : [])
+            .filter((d: any) => d.isActive !== false)
+            .map((d: any) => ({ id: Number(d.id), name: String(d.name ?? "") }))
+            .filter((d: DepartmentOption) => d.id && d.name)
+        );
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
   useEffect(() => {
     fetchUsers();
     fetchLeaders();
+    fetchDepartments();
   }, []);
 
   const employees = users; // Leader đã được filter ở backend rồi
@@ -147,6 +206,11 @@ export default function AdminUsersScreen() {
     }
     if (!editing) return;
     
+    if (form.role !== "admin" && !form.departmentId) {
+      Alert.alert("Lỗi", "Vui lòng chọn phòng ban cho nhân sự");
+      return;
+    }
+
     setIsSaving(true);
     try {
       // Cập nhật thông tin nhân viên cơ bản
@@ -228,13 +292,14 @@ export default function AdminUsersScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color={Colors.text} /></TouchableOpacity>
-        <Text style={styles.headerTitle}>Quản lý nhân sự</Text>
-        <View style={{ flexDirection: "row", gap: 4 }}>
-          <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}><Home size={22} color={Colors.text} /></TouchableOpacity>
+      <LinearGradient colors={[Colors.secondary, Colors.secondaryDark]} style={[styles.header, { paddingTop: insets.top + 12 }]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><ChevronLeft size={24} color="#fff" /></TouchableOpacity>
+        <View style={styles.headerCenter}>
+          <Users size={20} color="rgba(255,255,255,0.85)" />
+          <Text style={styles.headerTitle}>Quản lý nhân sự</Text>
         </View>
-      </View>
+        <TouchableOpacity onPress={() => router.replace("/(tabs)/admin-home")} style={styles.iconBtn}><Home size={22} color="#fff" /></TouchableOpacity>
+      </LinearGradient>
 
       <View style={styles.searchRow}>
         <Search size={18} color={Colors.textMuted} style={{ marginRight: 8 }} />
@@ -281,7 +346,7 @@ export default function AdminUsersScreen() {
                 <Info icon={<Mail size={14} color={Colors.textMuted} />} label="Email" value={e.email || "—"} />
                 <Info icon={<CreditCard size={14} color={Colors.textMuted} />} label="CCCD" value={e.idCard || "—"} />
                 <Info icon={<Calendar size={14} color={Colors.textMuted} />} label="Vào làm" value={e.joinDate?.split('T')[0] || e.joinDate || "—"} />
-                <Info icon={<Award size={14} color={Colors.textMuted} />} label="Đội" value={e.team || "—"} />
+                <Info icon={<Award size={14} color={Colors.textMuted} />} label="Phòng ban" value={e.departmentName || "—"} />
               </View>
 
               <View style={styles.actions}>
@@ -336,7 +401,7 @@ export default function AdminUsersScreen() {
                 <Text style={styles.detailMeta}>{detailUser.userCode} · {detailUser.phone}</Text>
                 <Text style={styles.detailMeta}>Email: {detailUser.email || "—"}</Text>
                 <Text style={styles.detailMeta}>CCCD: {detailUser.idCard || "—"}</Text>
-                <Text style={styles.detailMeta}>Đội: {detailUser.team || "—"} · {detailUser.title}</Text>
+                <Text style={styles.detailMeta}>Phòng ban: {detailUser.departmentName || "—"} · {detailUser.title}</Text>
 
                 <Text style={styles.photoSectionTitle}>Ảnh khuôn mặt đăng ký</Text>
                 {detailUser.facePhotoUri ? (
@@ -387,8 +452,66 @@ export default function AdminUsersScreen() {
                 <Field label="Email" value={form.email || ""} onChange={(v) => setForm({ ...form, email: v })} keyboard="email-address" autoCapitalize="none" />
                 <Field label="CCCD" value={form.idCard || ""} onChange={(v) => setForm({ ...form, idCard: v })} keyboard="number-pad" />
                 <Field label="Chức danh" value={form.title || ""} onChange={(v) => setForm({ ...form, title: v })} />
-                <Field label="Đội" value={form.team || ""} onChange={(v) => setForm({ ...form, team: v })} />
-                <Field label="Ngày vào làm (YYYY-MM-DD)" value={form.joinDate?.split('T')[0] || form.joinDate || ""} onChange={(v) => setForm({ ...form, joinDate: v })} />
+
+                <Text style={styles.fieldLabel}>Phòng ban</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.leaderList}>
+                  {departments.length === 0 ? (
+                    <Text style={styles.emptyDeptText}>Chưa có phòng ban</Text>
+                  ) : (
+                    departments.map((dept) => (
+                      <TouchableOpacity
+                        key={dept.id}
+                        style={[styles.leaderBtn, form.departmentId === dept.id && styles.leaderBtnActive]}
+                        onPress={() => setForm({ ...form, departmentId: dept.id })}
+                      >
+                        <Text style={[styles.leaderBtnText, form.departmentId === dept.id && styles.leaderBtnTextActive]}>
+                          {dept.name}
+                        </Text>
+                      </TouchableOpacity>
+                    ))
+                  )}
+                </ScrollView>
+
+                <Text style={styles.fieldLabel}>Ngày vào làm</Text>
+                {Platform.OS === "web" ? (
+                  // @ts-ignore raw DOM date input on web (react-native-web)
+                  <input
+                    type="date"
+                    value={(form.joinDate || "").split("T")[0]}
+                    max={fmtYMD(new Date())}
+                    onChange={(e: any) => setForm({ ...form, joinDate: e.target.value })}
+                    style={webDateInputStyle}
+                  />
+                ) : (
+                  <>
+                    <TouchableOpacity style={styles.input} onPress={() => setShowDatePicker(true)}>
+                      <Text style={{ color: form.joinDate ? Colors.text : Colors.textMuted, fontSize: 14 }}>
+                        {form.joinDate ? form.joinDate.split("T")[0] : "Chọn ngày"}
+                      </Text>
+                    </TouchableOpacity>
+                    {showDatePicker && (
+                      <DateTimePicker
+                        value={parseJoinDate(form.joinDate)}
+                        mode="date"
+                        display={Platform.OS === "ios" ? "spinner" : "default"}
+                        maximumDate={new Date()}
+                        onChange={(event, selected) => {
+                          if (Platform.OS !== "ios") setShowDatePicker(false);
+                          if (event.type === "set" && selected) {
+                            setForm({ ...form, joinDate: fmtYMD(selected) });
+                          } else if (event.type === "dismissed") {
+                            setShowDatePicker(false);
+                          }
+                        }}
+                      />
+                    )}
+                    {Platform.OS === "ios" && showDatePicker && (
+                      <TouchableOpacity style={styles.dateDoneBtn} onPress={() => setShowDatePicker(false)}>
+                        <Text style={styles.dateDoneText}>Xong</Text>
+                      </TouchableOpacity>
+                    )}
+                  </>
+                )}
 
                 <Text style={styles.fieldLabel}>Chức vụ</Text>
                 <View style={styles.toggleRow}>
@@ -477,54 +600,58 @@ function Info({ icon, label, value }: { icon: React.ReactNode; label: string; va
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
-  loadingContainer: { flex: 1, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
+  container: { flex: 1, backgroundColor: Colors.background },
+  loadingContainer: { flex: 1, backgroundColor: Colors.background, alignItems: "center", justifyContent: "center" },
   loadingText: { color: Colors.textMuted, marginTop: 12, fontSize: 14 },
-  unauthorized: { flex: 1, backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center" },
+  unauthorized: { flex: 1, backgroundColor: Colors.background, alignItems: "center", justifyContent: "center" },
   unauthorizedText: { color: Colors.danger, marginTop: 12, fontSize: 16 },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingTop: Platform.OS === "ios" ? 60 : 40, paddingBottom: 12 },
-  iconBtn: { padding: 6 },
-  headerTitle: { fontSize: 18, fontWeight: "800" as const, color: Colors.text },
-  searchRow: { flexDirection: "row", alignItems: "center", backgroundColor: Colors.surface, borderRadius: 12, marginHorizontal: 16, paddingHorizontal: 12, marginBottom: 12, borderWidth: 1, borderColor: Colors.border },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingBottom: 14 },
+  headerCenter: { flexDirection: "row", alignItems: "center", gap: 8, flex: 1, justifyContent: "center" },
+  iconBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+  headerTitle: { fontSize: 18, fontWeight: "800" as const, color: "#fff" },
+  searchRow: { flexDirection: "row", alignItems: "center", backgroundColor: Colors.card, borderRadius: 12, marginHorizontal: 16, paddingHorizontal: 12, marginBottom: 12, borderWidth: 1, borderColor: Colors.border },
   searchInput: { flex: 1, paddingVertical: 12, color: Colors.text, fontSize: 14 },
   list: { padding: 16, paddingBottom: 24, gap: 10 },
-  card: { backgroundColor: Colors.surface, borderRadius: 18, padding: 16, borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 5 },
+  card: { backgroundColor: Colors.card, borderRadius: 18, padding: 16, borderWidth: 1, borderColor: Colors.border, shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 },
   cardHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 12 },
-  avatar: { width: 44, height: 44, borderRadius: 12, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center" },
+  avatar: { width: 44, height: 44, borderRadius: 12, backgroundColor: Colors.surface, alignItems: "center", justifyContent: "center" },
   avatarImg: { width: 44, height: 44, borderRadius: 12 },
   name: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
   code: { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
   faceWarn: { fontSize: 12, color: Colors.danger, marginTop: 4, fontWeight: "700" as const },
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, maxWidth: 120 },
-  badgeLead: { backgroundColor: "rgba(139,92,246,0.15)" },
-  badgeEmployee: { backgroundColor: "rgba(37,99,235,0.15)" },
+  badgeLead: { backgroundColor: "rgba(139,92,246,0.12)" },
+  badgeEmployee: { backgroundColor: Colors.secondaryLight },
   badgeText: { fontSize: 11, fontWeight: "700" as const, color: Colors.text },
   infoGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  infoItem: { width: "48%", backgroundColor: Colors.surfaceLight, padding: 10, borderRadius: 12, borderWidth: 1, borderColor: Colors.border },
+  infoItem: { width: "48%", backgroundColor: Colors.surface, padding: 10, borderRadius: 12, borderWidth: 1, borderColor: Colors.border },
   infoTop: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 6 },
   infoLabel: { fontSize: 11, color: Colors.textMuted, flex: 1 },
   infoValue: { fontSize: 13, fontWeight: "800" as const, color: Colors.text },
   actions: { flexDirection: "row", gap: 8, marginTop: 12 },
-  actionBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.surfaceLight, paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: Colors.border },
+  actionBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.surface, paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: Colors.border },
   actionBtnDisabled: { opacity: 0.5 },
   actionText: { color: Colors.text, fontSize: 12, fontWeight: "700" as const },
-  modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" },
+  modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "flex-end" },
   keyboardAvoidingView: { flex: 1 },
-  modalCard: { backgroundColor: Colors.primary, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "96%" },
+  modalCard: { backgroundColor: Colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: "96%" },
   modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderBottomWidth: 1, borderBottomColor: Colors.border },
   modalTitle: { fontSize: 16, fontWeight: "800" as const, color: Colors.text },
   fieldLabel: { fontSize: 12, color: Colors.textMuted, marginTop: 4 },
-  input: { backgroundColor: Colors.surfaceLight, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: Colors.text, fontSize: 14, borderWidth: 1, borderColor: Colors.border },
+  input: { backgroundColor: Colors.surface, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: Colors.text, fontSize: 14, borderWidth: 1, borderColor: Colors.border },
   toggleRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
-  toggleBtn: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
-  toggleBtnActive: { borderColor: Colors.secondary, backgroundColor: "rgba(37,99,235,0.1)" },
+  toggleBtn: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border },
+  toggleBtnActive: { borderColor: Colors.secondary, backgroundColor: Colors.secondaryLight },
   toggleText: { fontSize: 13, color: Colors.textMuted, fontWeight: "600" as const },
   toggleTextActive: { color: Colors.secondary },
   leaderList: { flexDirection: "row", gap: 8 },
-  leaderBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
-  leaderBtnActive: { borderColor: Colors.secondary, backgroundColor: "rgba(37,99,235,0.1)" },
+  leaderBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border },
+  leaderBtnActive: { borderColor: Colors.secondary, backgroundColor: Colors.secondaryLight },
   leaderBtnText: { fontSize: 13, color: Colors.textMuted, fontWeight: "600" as const },
   leaderBtnTextActive: { color: Colors.secondary },
+  emptyDeptText: { fontSize: 13, color: Colors.textMuted, fontStyle: "italic" as const, paddingVertical: 8 },
+  dateDoneBtn: { alignSelf: "flex-end", paddingHorizontal: 16, paddingVertical: 8, marginTop: 4 },
+  dateDoneText: { fontSize: 14, color: Colors.secondary, fontWeight: "700" as const },
   saveBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: Colors.secondary, borderRadius: 10, paddingVertical: 14, marginTop: 12 },
   saveText: { color: "#fff", fontSize: 14, fontWeight: "700" as const },
   tapHint: { fontSize: 11, color: Colors.textMuted, marginTop: 10, textAlign: "center" as const },

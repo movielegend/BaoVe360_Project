@@ -27,7 +27,8 @@ import {
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImageManipulator from "expo-image-manipulator";
-import Colors from "@/constants/colors";
+import { Colors, Spacing, Radius, Shadow } from "@/constants/theme";
+import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import { API } from "@/constants/api";
 import {
@@ -397,10 +398,10 @@ export default function RegisterScreen() {
   if (stage === "review") {
     const allReady = facePhotos.every(Boolean) && !!avatarPhoto;
     return (
-      <View style={s.root}>
+      <View style={[s.root, { backgroundColor: Colors.background }]}>
         <MLWatermark />
         <View style={s.reviewHeader}>
-          <TouchableOpacity style={s.iconBtn} onPress={() => { retakeFaceStep(2); setStage("face"); }}>
+          <TouchableOpacity style={s.iconBtnLight} onPress={() => { retakeFaceStep(2); setStage("face"); }}>
             <Ionicons name="arrow-back" size={22} color={Colors.text} />
           </TouchableOpacity>
           <Text style={s.reviewTitle}>Xác nhận hồ sơ đăng ký</Text>
@@ -734,169 +735,188 @@ export default function RegisterScreen() {
     );
   }
 
-  // ─── Render: info stage — main form ──────────────────────────────────────────
+  // ─── Render: info stage — main form (sticky header + grouped card sections) ──
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-      style={s.root}
-    >
-      <ScrollView
-        contentContainerStyle={s.formScroll}
-        keyboardShouldPersistTaps="handled"
-        bounces={false}
-        showsVerticalScrollIndicator={false}
+    <View style={s.infoRoot}>
+      <MLWatermark />
+
+      {/* STICKY header — outside ScrollView */}
+      <LinearGradient
+        colors={Colors.gradientSecondary}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={s.stickyHeader}
       >
-        {/* Back to login */}
-        <TouchableOpacity style={s.backLink} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={18} color={Colors.secondary} />
-          <Text style={s.backLinkTxt}>Quay lại đăng nhập</Text>
-        </TouchableOpacity>
-
-        {/* Header */}
-        <View style={s.formHeader}>
-          <View style={s.formIconRing}>
-            <Ionicons name="shield-checkmark" size={36} color={Colors.secondary} />
+        <View style={s.headerRow}>
+          <TouchableOpacity style={s.backBtn} onPress={() => router.back()}>
+            <Ionicons name="arrow-back" size={20} color="#fff" />
+          </TouchableOpacity>
+          <View style={{ flex: 1, alignItems: "center" }}>
+            <Text style={s.headerTitle}>Đăng ký tài khoản</Text>
+            <Text style={s.headerSub}>BaoVe360 · Bước 1/3</Text>
           </View>
-          <Text style={s.formTitle}>Đăng ký tài khoản</Text>
-          <Text style={s.formSubtitle}>BaoVe360 — Hệ thống chấm công bảo vệ</Text>
+          <View style={{ width: 38 }} />
         </View>
 
-        {/* Progress hint */}
-        <View style={s.progressHint}>
-          <View style={[s.phStep, s.phStepActive]}>
-            <Text style={[s.phNum, s.phNumActive]}>1</Text>
-          </View>
-          <View style={s.phLine} />
-          <View style={s.phStep}>
-            <Text style={s.phNum}>2</Text>
-          </View>
-          <View style={s.phLine} />
-          <View style={s.phStep}>
-            <Text style={s.phNum}>✓</Text>
-          </View>
+        {/* Step pills */}
+        <View style={s.stepsRow}>
+          {["Thông tin", "Khuôn mặt", "Hoàn tất"].map((label, i) => (
+            <React.Fragment key={i}>
+              <View style={s.stepItem}>
+                <View style={[s.stepCircle, i === 0 && s.stepCircleActive]}>
+                  <Text style={[s.stepNum, i === 0 && s.stepNumActive]}>{i + 1}</Text>
+                </View>
+                <Text style={[s.stepLbl, i === 0 && s.stepLblActive]}>{label}</Text>
+              </View>
+              {i < 2 && <View style={s.stepLine} />}
+            </React.Fragment>
+          ))}
         </View>
-        <Text style={s.phLabel}>Thông tin cá nhân → Khuôn mặt → Hoàn tất</Text>
+      </LinearGradient>
 
-        {/* Form fields */}
-        <FormField
-          label="Họ và tên *"
-          icon="person-outline"
-          value={fullName}
-          onChangeText={setFullName}
-          placeholder="Nhập họ và tên đầy đủ"
-        />
-        <FormField
-          label="Số CCCD (12 số) *"
-          icon="card-outline"
-          value={idCard}
-          onChangeText={setIdCard}
-          placeholder="Nhập số CCCD"
-          keyboardType="number-pad"
-          maxLength={12}
-        />
-        <FormField
-          label="Số điện thoại (10 số) *"
-          icon="call-outline"
-          value={phone}
-          onChangeText={setPhone}
-          placeholder="Nhập số điện thoại"
-          keyboardType="phone-pad"
-          maxLength={10}
-        />
-        <FormField
-          label="Email (tùy chọn)"
-          icon="mail-outline"
-          value={email}
-          onChangeText={setEmail}
-          placeholder="example@gmail.com"
-          keyboardType="email-address"
-          autoCapitalize="none"
-        />
-        <FormField
-          label="Mật khẩu (ít nhất 6 ký tự) *"
-          icon="lock-closed-outline"
-          value={password}
-          onChangeText={setPassword}
-          placeholder="Nhập mật khẩu"
-          secureTextEntry={!showPassword}
-          rightIcon={showPassword ? "eye-off-outline" : "eye-outline"}
-          onRightIconPress={() => setShowPassword(!showPassword)}
-        />
-        <FormField
-          label="Xác nhận mật khẩu *"
-          icon="lock-closed-outline"
-          value={confirmPassword}
-          onChangeText={setConfirmPassword}
-          placeholder="Nhập lại mật khẩu"
-          secureTextEntry={!showPassword}
-        />
-
-        {/* Avatar / personal photo */}
-        <Text style={s.sectionLabel}>Ảnh cá nhân (đại diện) *</Text>
-        <TouchableOpacity
-          style={s.avatarPickerBtn}
-          onPress={() => openIdCamera("avatar")}
-          activeOpacity={0.85}
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={{ flex: 1 }}
+      >
+        <ScrollView
+          contentContainerStyle={s.formScroll}
+          keyboardShouldPersistTaps="handled"
+          bounces={false}
+          showsVerticalScrollIndicator={false}
         >
-          {avatarPhoto ? (
-            <View style={s.avatarPickerHasPhoto}>
-              <Image source={{ uri: avatarPhoto }} style={s.avatarPickerImg} resizeMode="cover" />
-              <View style={s.avatarPickerOverlay}>
-                <Ionicons name="camera-reverse-outline" size={22} color="#fff" />
-                <Text style={s.avatarPickerOverlayTxt}>Chụp lại</Text>
-              </View>
-            </View>
-          ) : (
-            <View style={s.avatarPickerEmpty}>
-              <View style={s.avatarPickerIcon}>
-                <Ionicons name="person-circle-outline" size={52} color={Colors.secondary} />
-              </View>
-              <Text style={s.avatarPickerTxt}>Chụp ảnh cá nhân</Text>
-              <Text style={s.avatarPickerSub}>Ảnh rõ mặt, đủ sáng</Text>
-            </View>
-          )}
-        </TouchableOpacity>
-
-        {/* ID card photos */}
-        <Text style={s.sectionLabel}>Ảnh CCCD *</Text>
-        <View style={s.idRow}>
-          <IdPhotoCard
-            label="Mặt trước"
-            uri={idCardFront}
-            onCapture={() => openIdCamera("id-front")}
-            onPreview={() => idCardFront && setIdPreviewUri(idCardFront)}
-          />
-          <IdPhotoCard
-            label="Mặt sau"
-            uri={idCardBack}
-            onCapture={() => openIdCamera("id-back")}
-            onPreview={() => idCardBack && setIdPreviewUri(idCardBack)}
-          />
-        </View>
-
-        {/* Face registration hint */}
-        <View style={s.faceHintBox}>
-          <Ionicons name="scan-outline" size={28} color={Colors.secondary} />
-          <View style={{ flex: 1 }}>
-            <Text style={s.faceHintTitle}>Bước tiếp theo: Đăng ký khuôn mặt</Text>
-            <Text style={s.faceHintBody}>
-              Bạn sẽ chụp 3 góc khuôn mặt (thẳng, trái, phải) để hệ thống nhận diện chính xác khi chấm công.
-            </Text>
+          {/* Section 1 — Personal info */}
+          <Text style={s.sectionHdr}>THÔNG TIN CÁ NHÂN</Text>
+          <View style={s.sectionCard}>
+            <FormField
+              label="Họ và tên *"
+              icon="person-outline"
+              value={fullName}
+              onChangeText={setFullName}
+              placeholder="Nhập họ và tên đầy đủ"
+            />
+            <View style={s.fieldDivider} />
+            <FormField
+              label="Số CCCD (12 số) *"
+              icon="card-outline"
+              value={idCard}
+              onChangeText={setIdCard}
+              placeholder="Nhập số CCCD"
+              keyboardType="number-pad"
+              maxLength={12}
+            />
+            <View style={s.fieldDivider} />
+            <FormField
+              label="Số điện thoại (10 số) *"
+              icon="call-outline"
+              value={phone}
+              onChangeText={setPhone}
+              placeholder="Nhập số điện thoại"
+              keyboardType="phone-pad"
+              maxLength={10}
+            />
+            <View style={s.fieldDivider} />
+            <FormField
+              label="Email (tùy chọn)"
+              icon="mail-outline"
+              value={email}
+              onChangeText={setEmail}
+              placeholder="example@gmail.com"
+              keyboardType="email-address"
+              autoCapitalize="none"
+            />
           </View>
-        </View>
 
-        {/* Continue button */}
-        <TouchableOpacity style={s.btnContinue} onPress={proceedToFace}>
-          <Text style={s.btnContinueTxt}>Tiếp tục → Đăng ký khuôn mặt</Text>
-          <Ionicons name="arrow-forward" size={20} color="#fff" />
-        </TouchableOpacity>
+          {/* Section 2 — Password */}
+          <Text style={s.sectionHdr}>BẢO MẬT</Text>
+          <View style={s.sectionCard}>
+            <FormField
+              label="Mật khẩu (ít nhất 6 ký tự) *"
+              icon="lock-closed-outline"
+              value={password}
+              onChangeText={setPassword}
+              placeholder="Nhập mật khẩu"
+              secureTextEntry={!showPassword}
+              rightIcon={showPassword ? "eye-off-outline" : "eye-outline"}
+              onRightIconPress={() => setShowPassword(!showPassword)}
+            />
+            <View style={s.fieldDivider} />
+            <FormField
+              label="Xác nhận mật khẩu *"
+              icon="lock-closed-outline"
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              placeholder="Nhập lại mật khẩu"
+              secureTextEntry={!showPassword}
+            />
+          </View>
 
-        <Text style={s.formNote}>
-          Admin sẽ xét duyệt hồ sơ sau khi bạn hoàn thành đăng ký.
-        </Text>
-      </ScrollView>
-    </KeyboardAvoidingView>
+          {/* Section 3 — Avatar */}
+          <Text style={s.sectionHdr}>ẢNH CÁ NHÂN *</Text>
+          <TouchableOpacity
+            style={s.avatarPickerBtn}
+            onPress={() => openIdCamera("avatar")}
+            activeOpacity={0.85}
+          >
+            {avatarPhoto ? (
+              <View style={s.avatarPickerHasPhoto}>
+                <Image source={{ uri: avatarPhoto }} style={s.avatarPickerImg} resizeMode="cover" />
+                <View style={s.avatarPickerOverlay}>
+                  <Ionicons name="camera-reverse-outline" size={22} color="#fff" />
+                  <Text style={s.avatarPickerOverlayTxt}>Chụp lại</Text>
+                </View>
+              </View>
+            ) : (
+              <View style={s.avatarPickerEmpty}>
+                <View style={s.avatarPickerIcon}>
+                  <Ionicons name="person-circle-outline" size={52} color={Colors.secondary} />
+                </View>
+                <Text style={s.avatarPickerTxt}>Chụp ảnh cá nhân</Text>
+                <Text style={s.avatarPickerSub}>Ảnh rõ mặt, đủ sáng</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+
+          {/* Section 4 — ID cards */}
+          <Text style={s.sectionHdr}>ẢNH CCCD *</Text>
+          <View style={s.idRow}>
+            <IdPhotoCard
+              label="Mặt trước"
+              uri={idCardFront}
+              onCapture={() => openIdCamera("id-front")}
+              onPreview={() => idCardFront && setIdPreviewUri(idCardFront)}
+            />
+            <IdPhotoCard
+              label="Mặt sau"
+              uri={idCardBack}
+              onCapture={() => openIdCamera("id-back")}
+              onPreview={() => idCardBack && setIdPreviewUri(idCardBack)}
+            />
+          </View>
+
+          {/* Face registration hint */}
+          <View style={s.faceHintBox}>
+            <Ionicons name="scan-outline" size={28} color={Colors.secondary} />
+            <View style={{ flex: 1 }}>
+              <Text style={s.faceHintTitle}>Bước tiếp theo: Đăng ký khuôn mặt</Text>
+              <Text style={s.faceHintBody}>
+                Bạn sẽ chụp 3 góc khuôn mặt (thẳng, trái, phải) để hệ thống nhận diện chính xác khi chấm công.
+              </Text>
+            </View>
+          </View>
+
+          {/* Continue button */}
+          <TouchableOpacity style={s.btnContinue} onPress={proceedToFace}>
+            <Text style={s.btnContinueTxt}>Tiếp tục → Đăng ký khuôn mặt</Text>
+            <Ionicons name="arrow-forward" size={20} color="#fff" />
+          </TouchableOpacity>
+
+          <Text style={s.formNote}>
+            Admin sẽ xét duyệt hồ sơ sau khi bạn hoàn thành đăng ký.
+          </Text>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -994,72 +1014,103 @@ const OVAL_W = Math.round(SW * 0.56);
 const OVAL_H = Math.round(OVAL_W * 1.32);
 
 const s = StyleSheet.create({
-  root:   { flex: 1, backgroundColor: Colors.primary },
-  center: { justifyContent: "center", alignItems: "center", padding: 28, gap: 16 },
+  // Camera stages use dark root; success/submitting override via s.center bg
+  root:   { flex: 1, backgroundColor: "#000" },
+  center: { justifyContent: "center", alignItems: "center", padding: 28, gap: 16, backgroundColor: Colors.background },
 
-  // ── Form ────────────────────────────────────────────────────────────────────
-  formScroll: {
-    padding: 22,
-    paddingTop: Platform.OS === "ios" ? 58 : 38,
-    paddingBottom: 48,
-    gap: 2,
+  // ── Info stage root (sticky header layout) ──────────────────────────────────
+  infoRoot: { flex: 1, backgroundColor: Colors.background },
+
+  // ── Sticky header ───────────────────────────────────────────────────────────
+  stickyHeader: {
+    paddingTop: Platform.OS === "ios" ? 52 : 36,
+    paddingBottom: 16,
+    paddingHorizontal: Spacing.md,
   },
-  backLink:    { flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 12 },
-  backLinkTxt: { color: Colors.secondary, fontSize: 14, fontWeight: "600" },
-  formHeader:  { alignItems: "center", marginBottom: 18 },
-  formIconRing: {
-    width: 72, height: 72, borderRadius: 36,
-    backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center",
-    borderWidth: 1, borderColor: Colors.border, marginBottom: 10,
+  headerRow: {
+    flexDirection: "row", alignItems: "center", marginBottom: 16,
   },
-  formTitle:    { fontSize: 22, fontWeight: "800", color: Colors.text },
-  formSubtitle: { fontSize: 13, color: Colors.textMuted, marginTop: 4 },
+  backBtn: {
+    width: 36, height: 36, borderRadius: 18,
+    backgroundColor: "rgba(255,255,255,0.18)",
+    alignItems: "center", justifyContent: "center",
+  },
+  headerTitle: { color: "#fff", fontSize: 17, fontWeight: "700" },
+  headerSub:   { color: "rgba(255,255,255,0.75)", fontSize: 11, marginTop: 1 },
 
-  // ── Progress hint ───────────────────────────────────────────────────────────
-  progressHint: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginBottom: 4 },
-  phStep: { width: 28, height: 28, borderRadius: 14, backgroundColor: Colors.surfaceLight, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: Colors.border },
-  phStepActive: { backgroundColor: Colors.secondary, borderColor: Colors.secondary },
-  phNum: { color: Colors.textMuted, fontSize: 11, fontWeight: "700" },
-  phNumActive: { color: "#fff" },
-  phLine: { flex: 1, height: 2, backgroundColor: Colors.border, maxWidth: 40 },
-  phLabel: { color: Colors.textMuted, fontSize: 11, textAlign: "center", marginBottom: 16 },
-
-  // ── Form fields ─────────────────────────────────────────────────────────────
-  fieldWrap:  { marginTop: 12 },
-  fieldLabel: { fontSize: 12, fontWeight: "700", color: Colors.text, marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.3 },
-  fieldRow: {
+  // ── Step progress ───────────────────────────────────────────────────────────
+  stepsRow: {
     flexDirection: "row", alignItems: "center",
-    backgroundColor: Colors.surfaceLight,
-    borderRadius: 12, borderWidth: 1, borderColor: Colors.border,
-    paddingHorizontal: 12,
+    paddingHorizontal: Spacing.sm, paddingBottom: 4,
   },
-  fieldIcon:  { marginRight: 8 },
-  fieldInput: { flex: 1, paddingVertical: 13, color: Colors.text, fontSize: 15 },
+  stepItem: { alignItems: "center", gap: 4 },
+  stepCircle: {
+    width: 28, height: 28, borderRadius: 14,
+    backgroundColor: "rgba(255,255,255,0.2)", borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.35)",
+    alignItems: "center", justifyContent: "center",
+  },
+  stepCircleActive: { backgroundColor: "#fff", borderColor: "#fff" },
+  stepNum:          { color: "rgba(255,255,255,0.7)", fontSize: 12, fontWeight: "700" },
+  stepNumActive:    { color: Colors.secondary },
+  stepLbl:          { color: "rgba(255,255,255,0.6)", fontSize: 10, fontWeight: "500" },
+  stepLblActive:    { color: "#fff", fontWeight: "700" },
+  stepLine:         { flex: 1, height: 1.5, backgroundColor: "rgba(255,255,255,0.3)", marginBottom: 16 },
 
-  sectionLabel: { fontSize: 12, fontWeight: "700", color: Colors.text, marginTop: 20, marginBottom: 10, textTransform: "uppercase", letterSpacing: 0.3 },
+  // ── Form scroll ─────────────────────────────────────────────────────────────
+  formScroll: {
+    paddingHorizontal: Spacing.md,
+    paddingTop: Spacing.md,
+    paddingBottom: Spacing.xxl,
+    gap: 4,
+  },
+
+  // ── Section headers + cards ─────────────────────────────────────────────────
+  sectionHdr: {
+    fontSize: 11, fontWeight: "700", color: Colors.textMuted,
+    textTransform: "uppercase", letterSpacing: 1,
+    marginTop: Spacing.lg, marginBottom: Spacing.xs,
+    paddingHorizontal: 4,
+  },
+  sectionCard: {
+    backgroundColor: Colors.card,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    overflow: "hidden",
+    ...Shadow.sm,
+  },
+  fieldDivider: { height: 1, backgroundColor: Colors.divider, marginHorizontal: Spacing.md },
+
+  // ── Form fields (card context — no individual box border) ───────────────────
+  fieldWrap:  { paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm },
+  fieldLabel: { fontSize: 11, fontWeight: "600", color: Colors.textMuted, marginBottom: 4, textTransform: "uppercase", letterSpacing: 0.3 },
+  fieldRow:   { flexDirection: "row", alignItems: "center" },
+  fieldIcon:  { marginRight: 8 },
+  fieldInput: { flex: 1, paddingVertical: 8, color: Colors.text, fontSize: 15 },
 
   // ── ID cards ────────────────────────────────────────────────────────────────
   idRow:    { flexDirection: "row", gap: 10 },
   idCard:   { flex: 1 },
   idCardLabel: { fontSize: 11, color: Colors.textMuted, fontWeight: "600", marginBottom: 6 },
   idCardEmpty: {
-    height: 120, borderRadius: 12, borderWidth: 1.5, borderColor: Colors.border,
-    borderStyle: "dashed", backgroundColor: Colors.surfaceLight,
+    height: 120, borderRadius: Radius.md, borderWidth: 1.5, borderColor: Colors.border,
+    borderStyle: "dashed", backgroundColor: Colors.surface,
     alignItems: "center", justifyContent: "center", gap: 6,
   },
   idCardEmptyTxt: { color: Colors.textMuted, fontSize: 12, fontWeight: "600" },
-  idCardDone: { borderRadius: 12, overflow: "hidden", borderWidth: 1, borderColor: Colors.secondary },
+  idCardDone: { borderRadius: Radius.md, overflow: "hidden", borderWidth: 1, borderColor: Colors.secondary },
   idCardImg: { width: "100%", aspectRatio: 280 / 160 },
   idCardActions: { flexDirection: "row", gap: 4, padding: 4 },
-  idActionBtn: { flex: 1, paddingVertical: 7, alignItems: "center", borderRadius: 8, backgroundColor: Colors.surface },
-  idRetakeBtn: { backgroundColor: "rgba(37,99,235,0.1)" },
+  idActionBtn: { flex: 1, paddingVertical: 7, alignItems: "center", borderRadius: Radius.sm, backgroundColor: Colors.surface },
+  idRetakeBtn: { backgroundColor: Colors.secondaryLight },
   idActionTxt: { fontSize: 11, fontWeight: "700", color: Colors.text },
 
   // ── Face registration hint ──────────────────────────────────────────────────
   faceHintBox: {
     flexDirection: "row", gap: 14, alignItems: "flex-start",
-    backgroundColor: "rgba(37,99,235,0.08)", borderRadius: 14, padding: 14,
-    borderWidth: 1, borderColor: "rgba(37,99,235,0.2)", marginTop: 22,
+    backgroundColor: Colors.secondaryLight, borderRadius: Radius.md, padding: 14,
+    borderWidth: 1, borderColor: "rgba(79,70,229,0.2)", marginTop: 22,
   },
   faceHintTitle: { fontSize: 14, fontWeight: "700", color: Colors.text, marginBottom: 4 },
   faceHintBody:  { fontSize: 12, color: Colors.textMuted, lineHeight: 18 },
@@ -1067,8 +1118,9 @@ const s = StyleSheet.create({
   // ── Continue button ─────────────────────────────────────────────────────────
   btnContinue: {
     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10,
-    backgroundColor: Colors.secondary, borderRadius: 14,
+    backgroundColor: Colors.secondary, borderRadius: Radius.md,
     paddingVertical: 16, marginTop: 22,
+    ...Shadow.secondary,
   },
   btnContinueTxt: { color: "#fff", fontSize: 16, fontWeight: "700" },
   formNote: { color: Colors.textMuted, fontSize: 12, textAlign: "center", marginTop: 14, lineHeight: 18 },
@@ -1101,7 +1153,10 @@ const s = StyleSheet.create({
   camHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16 },
   camHeaderTxt: { color: "#fff", fontSize: 16, fontWeight: "700", flex: 1, textAlign: "center" },
   stepBadge: { color: Colors.secondary, fontWeight: "700", fontSize: 14, width: 38, textAlign: "right" },
+  // Dark icon button — for use on camera overlay / dark backgrounds
   iconBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "center", alignItems: "center" },
+  // Light icon button — for use on light backgrounds (e.g. review header)
+  iconBtnLight: { width: 38, height: 38, borderRadius: 19, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border, justifyContent: "center", alignItems: "center" },
 
   // ── Step pills ──────────────────────────────────────────────────────────────
   pillsRow: { flexDirection: "row", justifyContent: "center", gap: 10, marginTop: 4 },
@@ -1109,7 +1164,7 @@ const s = StyleSheet.create({
   pillActive: { backgroundColor: Colors.secondary },
   pillDone:   { backgroundColor: Colors.success },
   pillTxt: { color: "rgba(255,255,255,0.7)", fontSize: 12, fontWeight: "700" },
-  pillTxtActive: { color: Colors.primary },
+  pillTxtActive: { color: "#fff" },
 
   // ── Arrow guide ─────────────────────────────────────────────────────────────
   arrowBadge: { flexDirection: "row", alignSelf: "center", alignItems: "center", gap: 8, backgroundColor: "rgba(0,0,0,0.6)", paddingHorizontal: 18, paddingVertical: 8, borderRadius: 24 },
@@ -1145,24 +1200,29 @@ const s = StyleSheet.create({
   previewBtnRow: { flexDirection: "row", gap: 14, width: "100%" },
   btnRetake: {
     flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
-    paddingVertical: 14, borderRadius: 14,
+    paddingVertical: 14, borderRadius: Radius.md,
     backgroundColor: "rgba(255,255,255,0.12)", borderWidth: 1, borderColor: "rgba(255,255,255,0.25)",
   },
   btnConfirm: {
     flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
-    paddingVertical: 14, borderRadius: 14, backgroundColor: Colors.secondary,
+    paddingVertical: 14, borderRadius: Radius.md, backgroundColor: Colors.secondary,
   },
   btnSecTxt: { color: "#fff", fontSize: 15, fontWeight: "600" },
   btnPriTxt: { color: "#fff", fontSize: 15, fontWeight: "700" },
 
   // ── Review ──────────────────────────────────────────────────────────────────
-  reviewHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: Platform.OS === "ios" ? 52 : 36, paddingBottom: 14, backgroundColor: Colors.primary, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  reviewHeader: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    paddingHorizontal: 16, paddingTop: Platform.OS === "ios" ? 52 : 36, paddingBottom: 14,
+    backgroundColor: Colors.card, borderBottomWidth: 1, borderBottomColor: Colors.border,
+    ...Shadow.sm,
+  },
   reviewTitle: { color: Colors.text, fontSize: 17, fontWeight: "700" },
   reviewBody: { padding: 20, gap: 18, alignItems: "center" },
   reviewHint: { color: Colors.textMuted, fontSize: 13, textAlign: "center", lineHeight: 20 },
 
   thumbRow: { flexDirection: "row", gap: 10, width: "100%" },
-  thumbCard: { flex: 1, borderRadius: 14, overflow: "hidden", backgroundColor: Colors.surfaceLight, borderWidth: 1, borderColor: Colors.border },
+  thumbCard: { flex: 1, borderRadius: Radius.md, overflow: "hidden", backgroundColor: Colors.card, borderWidth: 1, borderColor: Colors.border, ...Shadow.xs },
   thumbImg: { width: "100%", aspectRatio: 3 / 4 },
   thumbEmpty: { width: "100%", aspectRatio: 3 / 4, justifyContent: "center", alignItems: "center", backgroundColor: Colors.surface },
   thumbFooter: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 7 },
@@ -1172,31 +1232,31 @@ const s = StyleSheet.create({
   thumbRetakeHint: { position: "absolute", bottom: 26, right: 6, backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 10, padding: 4 },
 
   // ── Submit button ───────────────────────────────────────────────────────────
-  btnSubmit: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: Colors.secondary, paddingVertical: 16, paddingHorizontal: 32, borderRadius: 16, width: "100%" },
+  btnSubmit: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: Colors.secondary, paddingVertical: 16, paddingHorizontal: 32, borderRadius: Radius.lg, width: "100%", ...Shadow.secondary },
   btnDisabled: { opacity: 0.4 },
   btnSubmitTxt: { color: "#fff", fontSize: 16, fontWeight: "700" },
   missingHint: { color: Colors.textMuted, fontSize: 12, textAlign: "center", marginTop: -10 },
 
   // ── Info summary in review ──────────────────────────────────────────────────
-  infoSummary: { width: "100%", backgroundColor: Colors.surfaceLight, borderRadius: 14, padding: 16, borderWidth: 1, borderColor: Colors.border, gap: 8 },
+  infoSummary: { width: "100%", backgroundColor: Colors.card, borderRadius: Radius.md, padding: 16, borderWidth: 1, borderColor: Colors.border, gap: 8, ...Shadow.sm },
   infoSummaryTitle: { fontSize: 12, fontWeight: "700", color: Colors.textMuted, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 4 },
   summaryRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   summaryLabel: { fontSize: 13, color: Colors.textMuted },
   summaryValue: { fontSize: 13, fontWeight: "700", color: Colors.text },
 
   // ── Error box ───────────────────────────────────────────────────────────────
-  errorBox: { flexDirection: "row", alignItems: "flex-start", gap: 8, backgroundColor: "rgba(244,162,97,0.1)", borderWidth: 1, borderColor: Colors.warning, borderRadius: 10, padding: 12, width: "100%" },
-  errorTxt:  { color: Colors.warning, fontSize: 13, flex: 1, lineHeight: 18 },
+  errorBox: { flexDirection: "row", alignItems: "flex-start", gap: 8, backgroundColor: Colors.warningLight, borderWidth: 1, borderColor: Colors.warning, borderRadius: Radius.sm, padding: 12, width: "100%" },
+  errorTxt:  { color: Colors.warningDark, fontSize: 13, flex: 1, lineHeight: 18 },
 
   // ── ID image preview ────────────────────────────────────────────────────────
   previewClose:   { position: "absolute", top: Platform.OS === "ios" ? 56 : 36, left: 16, zIndex: 10, backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 20, padding: 8 },
   previewFullImg: { flex: 1, width: "100%" },
 
   // ── Success ─────────────────────────────────────────────────────────────────
-  successRing: { width: 110, height: 110, borderRadius: 55, backgroundColor: Colors.secondary, justifyContent: "center", alignItems: "center", marginBottom: 8 },
+  successRing: { width: 110, height: 110, borderRadius: 55, backgroundColor: Colors.secondary, justifyContent: "center", alignItems: "center", marginBottom: 8, ...Shadow.secondary },
   successTitle: { color: Colors.text, fontSize: 24, fontWeight: "800", textAlign: "center" },
   successBody:  { color: Colors.textMuted, fontSize: 14, textAlign: "center", lineHeight: 22 },
-  btnPrimary: { backgroundColor: Colors.secondary, paddingHorizontal: 32, paddingVertical: 14, borderRadius: 14, marginTop: 8 },
+  btnPrimary: { backgroundColor: Colors.secondary, paddingHorizontal: 32, paddingVertical: 14, borderRadius: Radius.md, marginTop: 8 },
   btnPrimaryTxt: { color: "#fff", fontSize: 15, fontWeight: "700" },
 
   // ── Uploading ───────────────────────────────────────────────────────────────
@@ -1205,17 +1265,17 @@ const s = StyleSheet.create({
 
   // ── Avatar picker (in info form) ────────────────────────────────────────────
   avatarPickerBtn: {
-    borderRadius: 14, overflow: "hidden",
+    borderRadius: Radius.md, overflow: "hidden",
     borderWidth: 1.5, borderColor: Colors.border,
     marginBottom: 4,
   },
   avatarPickerEmpty: {
-    backgroundColor: Colors.surfaceLight, alignItems: "center",
+    backgroundColor: Colors.surface, alignItems: "center",
     justifyContent: "center", paddingVertical: 24, gap: 6,
   },
   avatarPickerIcon: {
     width: 80, height: 80, borderRadius: 40,
-    backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border,
+    backgroundColor: Colors.card, borderWidth: 1, borderColor: Colors.border,
     alignItems: "center", justifyContent: "center",
   },
   avatarPickerTxt: { color: Colors.secondary, fontSize: 14, fontWeight: "700" },
@@ -1243,8 +1303,9 @@ const s = StyleSheet.create({
   // ── Review: avatar row ──────────────────────────────────────────────────────
   reviewAvatarRow: {
     flexDirection: "row", alignItems: "center", gap: 16,
-    width: "100%", backgroundColor: Colors.surfaceLight,
-    borderRadius: 14, padding: 14, borderWidth: 1, borderColor: Colors.border,
+    width: "100%", backgroundColor: Colors.card,
+    borderRadius: Radius.md, padding: 14, borderWidth: 1, borderColor: Colors.border,
+    ...Shadow.sm,
   },
   reviewAvatarWrap: {
     width: 76, height: 76, borderRadius: 38,

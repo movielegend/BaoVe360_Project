@@ -73,9 +73,15 @@
       "router": {
         "origin": "https://movielegend.com/"
       },
+      "extra": {
+        "router": {
+          "origin": "https://movielegend.com/"
+        }
+      },
       "eas": {
-        "projectId": "20583943-5f48-4bf7-95a1-99a04e03e0fe"
+        "projectId": "b384d37c-b47f-4251-a75c-0f719c075335"
       }
-    }
+    },
+    "owner": "dinhhoc"
   }
 }

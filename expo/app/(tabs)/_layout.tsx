@@ -1,102 +1,135 @@
 import { Tabs } from "expo-router";
 import { useAuth } from "@/providers/AuthProvider";
-import { Camera, CalendarDays, Package, Wallet, User, Shield, Users, Map, Clock, ListTodo } from "lucide-react-native";
 import React from "react";
-import Colors from "@/constants/colors";
+import { View, StyleSheet, Platform } from "react-native";
+import { Colors, Shadow } from "@/constants/theme";
+import {
+  Home, CheckSquare, BookOpen, User,
+} from "lucide-react-native";
+import { useUnreadNotifications } from "@/hooks/useUnreadNotifications";
+
+function TabIcon({
+  icon, focused, badge,
+}: { icon: React.ReactNode; focused: boolean; badge?: number }) {
+  return (
+    <View style={styles.iconWrap}>
+      {icon}
+      {badge != null && badge > 0 && (
+        <View style={styles.badge}>
+        </View>
+      )}
+    </View>
+  );
+}
 
 export default function TabLayout() {
   const { isAdmin, isLeader } = useAuth();
-  const isManager = isAdmin || isLeader;
+  const { unreadCount } = useUnreadNotifications();
 
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: Colors.secondary,
-        tabBarInactiveTintColor: Colors.textMuted,
         headerShown: false,
+        tabBarActiveTintColor: Colors.primary,
+        tabBarInactiveTintColor: Colors.textLight,
         tabBarStyle: {
-          backgroundColor: Colors.surface,
-          borderTopColor: Colors.border,
-          borderTopWidth: 1,
-          height: 64,
-          paddingBottom: 8,
-          paddingTop: 8,
+          backgroundColor: Colors.card,
+          borderTopWidth: 0,
+          height: Platform.OS === 'ios' ? 84 : 64,
+          paddingBottom: Platform.OS === 'ios' ? 28 : 10,
+          paddingTop: 10,
+          ...Shadow.md,
         },
-        tabBarLabelStyle: { fontSize: 11, fontWeight: "600" as const },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '600',
+          marginTop: 2,
+        },
       }}
     >
-      <Tabs.Screen
-        name="admin-home"
-        options={{
-          title: "Bản đồ",
-          tabBarIcon: ({ color }) => <Map size={22} color={color} />,
-          href: isManager ? "/admin-home" : null,
-        }}
-      />
+      {/* Tab 1: Làm việc */}
       <Tabs.Screen
         name="index"
         options={{
-          title: "Chấm công",
-          tabBarIcon: ({ color }) => <Camera size={22} color={color} />,
-          href: isAdmin ? null : "/(tabs)",
+          title: "Làm việc",
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon
+              icon={<Home size={24} color={color} strokeWidth={focused ? 2.5 : 1.8} />}
+              focused={focused}
+            />
+          ),
         }}
       />
+
+      {/* Tab 2: Công việc */}
       <Tabs.Screen
-        name="history"
-        options={{
-          title: "Lịch sử",
-          tabBarIcon: ({ color }) => <Clock size={22} color={color} />,
-          href: isAdmin ? null : "/history",
-        }}
-      />
-      <Tabs.Screen
-        name="schedule"
-        options={{
-          title: isLeader ? "Lịch đội" : "Lịch làm",
-          tabBarIcon: ({ color }) => <CalendarDays size={22} color={color} />,
-          href: isAdmin ? null : "/schedule",
-        }}
-      />
-      <Tabs.Screen
-        name="equipment"
-        options={{
-          title: isLeader ? "Kho đội" : "Tài sản",
-          tabBarIcon: ({ color }) => <Package size={22} color={color} />,
-          href: isAdmin ? null : "/equipment",
-        }}
-      />
-      <Tabs.Screen
-        name="salary"
-        options={{
-          title: "Lương",
-          tabBarIcon: ({ color }) => <Wallet size={22} color={color} />,
-          href: isAdmin ? null : "/salary",
-        }}
-      />
-      <Tabs.Screen
-        name="tasks"
+        name="work"
         options={{
           title: "Công việc",
-          tabBarIcon: ({ color }) => <ListTodo size={22} color={color} />,
-          href: isAdmin ? null : "/tasks",
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon
+              icon={<CheckSquare size={24} color={color} strokeWidth={focused ? 2.5 : 1.8} />}
+              focused={focused}
+            />
+          ),
         }}
       />
+
+      {/* Tab 3: Đào tạo */}
       <Tabs.Screen
-        name="admin"
+        name="learning"
         options={{
-          title: isLeader ? "Đội trưởng" : "Quản lý",
-          tabBarIcon: ({ color }) =>
-            isLeader ? <Users size={22} color={color} /> : <Shield size={22} color={color} />,
-          href: null,
+          title: "Đào tạo",
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon
+              icon={<BookOpen size={24} color={color} strokeWidth={focused ? 2.5 : 1.8} />}
+              focused={focused}
+            />
+          ),
         }}
       />
+
+      {/* Tab 4: Tài khoản */}
       <Tabs.Screen
         name="profile"
         options={{
           title: "Tài khoản",
-          tabBarIcon: ({ color }) => <User size={22} color={color} />,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon
+              icon={<User size={24} color={color} strokeWidth={focused ? 2.5 : 1.8} />}
+              focused={focused}
+              badge={unreadCount}
+            />
+          ),
         }}
       />
+
+      {/* Hidden screens — still part of tabs group but no tab shown */}
+      <Tabs.Screen name="admin-home"    options={{ href: null }} />
+      <Tabs.Screen name="tasks"         options={{ href: null }} />
+      <Tabs.Screen name="history"       options={{ href: null }} />
+      <Tabs.Screen name="schedule"      options={{ href: null }} />
+      <Tabs.Screen name="equipment"     options={{ href: null }} />
+      <Tabs.Screen name="salary"        options={{ href: null }} />
+      <Tabs.Screen name="admin"         options={{ href: null }} />
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  iconWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badge: {
+    position: 'absolute',
+    top: -2,
+    right: -6,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: Colors.danger,
+    borderWidth: 1.5,
+    borderColor: Colors.card,
+  },
+});

@@ -14,6 +14,7 @@
 //
 // Run `node scripts/benchmark-face-matching.js` on real data to calibrate.
 // ============================================================
+const logger = require('./logger');
 
 const FACE_EUCLIDEAN_SCALE   = parseFloat(process.env.FACE_EUCLIDEAN_SCALE   || '0.90');
 const FACE_COMPOSITE_ACCEPT  = parseFloat(process.env.FACE_COMPOSITE_ACCEPT  || '0.72');
@@ -133,7 +134,7 @@ function verifyFaceEmbedding(storedRaw, liveEmbedding, liveModel, options = {}) 
   const liveArr = Array.isArray(liveEmbedding) ? liveEmbedding : null;
 
   if (!stored?.embedding || !liveArr) {
-    console.warn('[FACE_MATCH] missing_embedding', { hasStored: !!stored?.embedding, hasLive: !!liveArr });
+    logger.warn({ tag: '[FACE_MATCH]', msg: 'missing_embedding', hasStored: !!stored?.embedding, hasLive: !!liveArr });
     return { ok: false, distance: null, cosineScore: 0, similarity: 0, compositeScore: 0, retake: false, reason: 'missing_embedding', zone: 'REJECT' };
   }
 
@@ -148,7 +149,7 @@ function verifyFaceEmbedding(storedRaw, liveEmbedding, liveModel, options = {}) 
   }
 
   if (stored.embedding.length !== liveArr.length) {
-    console.warn('[FACE_MATCH] descriptor_dimension_mismatch', { storedDims: stored.embedding.length, liveDims: liveArr.length });
+    logger.warn({ tag: '[FACE_MATCH]', msg: 'descriptor_dimension_mismatch', storedDims: stored.embedding.length, liveDims: liveArr.length });
     return {
       ok: false, distance: null, cosineScore: 0, similarity: 0, compositeScore: 0,
       retake: false, reason: 'descriptor_dimension_mismatch', zone: 'REJECT',
@@ -185,24 +186,21 @@ function verifyFaceEmbedding(storedRaw, liveEmbedding, liveModel, options = {}) 
   }
 
   // ── Debug log ───────────────────────────────────────────────────────────────
-  console.info([
-    '===== FACE DEBUG =====',
-    `User ID              : ${userId ?? 'N/A'}`,
-    `Embedding Index      : ${embeddingIdx}`,
-    `Stored Model         : ${stored.model}`,
-    `Live Model           : ${model}`,
-    `Stored Embedding Dims: ${stored.embedding.length}`,
-    `Live Embedding Dims  : ${liveArr.length}`,
-    `Euclidean Distance   : ${distance.toFixed(4)}`,
-    `Euclidean Score      : ${euclideanScore.toFixed(4)}  (scale=${FACE_EUCLIDEAN_SCALE})`,
-    `Cosine Similarity    : ${cosineScore.toFixed(4)}     (hard_min=${FACE_COSINE_HARD_MIN})`,
-    `Face Confidence      : ${faceConfidence.toFixed(4)}  (min=${FACE_MIN_CONFIDENCE})`,
-    `Composite Score      : ${compositeScore.toFixed(4)}  (accept>=${FACE_COMPOSITE_ACCEPT}, gray>=${FACE_COMPOSITE_GRAY})`,
-    `  Breakdown          : 40%×${cosineScore.toFixed(4)} + 40%×${euclideanScore.toFixed(4)} + 20%×${faceConfidence.toFixed(4)}`,
-    `Decision             : ${zone} (ok=${ok})`,
-    `Reject Reason        : ${rejectReason ?? 'none'}`,
-    '===== END =====',
-  ].join('\n'));
+  logger.debug({
+    tag:              '[FACE_MATCH]',
+    userId:           userId ?? null,
+    embeddingIdx,
+    storedModel:      stored.model,
+    liveModel:        model,
+    euclideanDistance: Number(distance.toFixed(4)),
+    euclideanScore:   Number(euclideanScore.toFixed(4)),
+    cosineScore:      Number(cosineScore.toFixed(4)),
+    faceConfidence:   Number(faceConfidence.toFixed(4)),
+    compositeScore:   Number(compositeScore.toFixed(4)),
+    zone,
+    ok,
+    rejectReason:     rejectReason ?? null,
+  });
 
   return {
     ok,
@@ -261,8 +259,7 @@ function verifyBestEmbedding(storedRaws, liveEmbedding, liveModel, options = {})
   }
 
   if (storedRaws.length > 1) {
-    console.info(`[FACE_MATCH] checked ${storedRaws.length} stored embeddings ` +
-      `→ best compositeScore=${bestResult?.compositeScore?.toFixed(4)}, zone=${bestResult?.zone}`);
+    logger.info({ tag: '[FACE_MATCH]', msg: 'checked stored embeddings', count: storedRaws.length, bestCompositeScore: bestResult?.compositeScore, zone: bestResult?.zone });
   }
 
   return bestResult;

@@ -6,12 +6,15 @@
     "start": "bunx rork start",
     "start-web": "bunx rork start --web",
     "start-web-dev": "bunx rork start --web --dev",
-    "lint": "bunx rork lint"
+    "lint": "bunx rork lint",
+    "android": "expo run:android",
+    "ios": "expo run:ios"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",
     "@nkzw/create-context-hook": "^1.1.0",
     "@react-native-async-storage/async-storage": "^2.2.0",
+    "@react-native-community/datetimepicker": "^8.4.4",
     "@rork-ai/toolkit-sdk": "^0.2.51",
     "@stardazed/streams-text-encoding": "^1.0.2",
     "@tanstack/react-query": "^5.83.0",
@@ -21,7 +24,6 @@
     "date-fns": "^4.1.0",
     "expo": "~54.0.27",
     "expo-audio": "~1.1.1",
-    "expo-av": "^16.0.8",
     "expo-blur": "~15.0.8",
     "expo-camera": "^55.0.16",
     "expo-constants": "~18.0.11",
@@ -35,6 +37,7 @@
     "expo-linear-gradient": "~15.0.8",
     "expo-linking": "~8.0.10",
     "expo-location": "~19.0.8",
+    "expo-notifications": "^57.0.2",
     "expo-router": "~6.0.17",
     "expo-sharing": "~14.0.8",
     "expo-splash-screen": "~31.0.12",

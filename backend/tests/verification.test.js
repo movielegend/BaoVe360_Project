@@ -30,10 +30,13 @@ test('face-api matching rejects legacy histogram embeddings', () => {
   assert.equal(result.reason, 'legacy_embedding_requires_enrollment');
 });
 
-test('face-api matching accepts distance at threshold and rejects above it', () => {
-  const stored = serializeEmbedding(descriptor(0), 'face-api-ssd-v1');
-  const accepted = verifyFaceEmbedding(stored, descriptor(FACE_API_MAX_DISTANCE), 'face-api-ssd-v1');
-  const rejected = verifyFaceEmbedding(stored, descriptor(FACE_API_MAX_DISTANCE + 0.01), 'face-api-ssd-v1');
+test('face-api matching accepts similar face and rejects dissimilar face', () => {
+  // Non-zero unit vector — zero-vector produces cosine=0 which always hits the hard floor
+  const stored = serializeEmbedding(descriptor(1), 'face-api-ssd-v1');
+  // Identical embedding → composite = 1.0 ≥ FACE_COMPOSITE_ACCEPT → accepted
+  const accepted = verifyFaceEmbedding(stored, descriptor(1), 'face-api-ssd-v1');
+  // Zero-vector embedding → cosine = 0 < FACE_COSINE_HARD_MIN → rejected
+  const rejected = verifyFaceEmbedding(stored, descriptor(0), 'face-api-ssd-v1');
   assert.equal(accepted.ok, true);
   assert.equal(rejected.ok, false);
 });

@@ -1,13 +1,14 @@
-import Colors from "@/constants/colors";
+import { Colors } from "@/constants/theme";
 import { useAuth } from "@/providers/AuthProvider";
 import { Redirect, useFocusEffect } from "expo-router";
+import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import React, { useState, useCallback } from "react";
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
-  Image,
   ActivityIndicator,
 } from "react-native";
 import {
@@ -19,7 +20,7 @@ import {
 } from "lucide-react-native";
 import { API } from "@/constants/api";
 import TapImage from "@/components/TapImage";
-import { formatVietnamTime, getPreferredCheckInImageUri, getPreferredCheckInPhotoUri } from "@/utils/helpers";
+import { formatVietnamTime, getCheckinImageUri } from "@/utils/helpers";
 import MLWatermark from "@/components/MLWatermark";
 
 interface CheckInRecord {
@@ -39,6 +40,7 @@ interface CheckInRecord {
 
 export default function HistoryScreen() {
   const { user, isAuthenticated } = useAuth();
+  const insets = useSafeAreaInsets();
   const [history, setHistory] = useState<CheckInRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -51,7 +53,8 @@ export default function HistoryScreen() {
       });
       if (response.ok) {
         const data = await response.json();
-        setHistory(data);
+        const arr = Array.isArray(data) ? data : (data?.records ?? data?.data ?? data?.history ?? []);
+        setHistory(arr);
       }
     } catch (e) {
       console.error(e);
@@ -73,10 +76,15 @@ export default function HistoryScreen() {
   return (
     <View style={styles.container}>
       <MLWatermark />
-      <View style={styles.header}>
+      <LinearGradient
+        colors={[Colors.secondary, Colors.secondaryDark]}
+        style={[styles.header, { paddingTop: insets.top + 12 }]}
+        start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+      >
+        <Clock size={20} color="rgba(255,255,255,0.85)" />
         <Text style={styles.headerTitle}>Lịch sử chấm công</Text>
-      </View>
-      
+      </LinearGradient>
+
       <ScrollView contentContainerStyle={styles.list}>
         {isLoading ? (
           <View style={styles.loadingContainer}>
@@ -91,9 +99,9 @@ export default function HistoryScreen() {
         ) : (
           history.map((record) => {
             const CheckIcon = record.checkType === "checkin" ? CheckCircle : XCircle;
-            const checkColor = record.checkType === "checkin" ? Colors.secondary : Colors.danger;
-            const preferredPhotoUri = getPreferredCheckInPhotoUri(record);
-            const imageUri = getPreferredCheckInImageUri(record);
+            const checkColor = record.checkType === "checkin" ? Colors.primary : Colors.danger;
+            const preferredPhotoUri = getCheckinImageUri(record, user?.token);
+            const imageUri = preferredPhotoUri;
             return (
               <View key={record.id} style={styles.card}>
                 <View style={styles.cardHeader}>
@@ -112,20 +120,20 @@ export default function HistoryScreen() {
                 <View style={styles.row}>
                   <MapPin size={14} color={Colors.textMuted} />
                   <Text style={styles.rowText}>
-                    {record.latitude.toFixed(6)}, {record.longitude.toFixed(6)} · {Math.round(record.distanceMeters)}m
+                    {record.latitude != null ? record.latitude.toFixed(6) : "—"}, {record.longitude != null ? record.longitude.toFixed(6) : "—"} · {record.distanceMeters != null ? Math.round(record.distanceMeters) : "?"}m
                   </Text>
                 </View>
                 <View style={styles.statusRow}>
                   {record.isInsideGeofence && (
                     <View style={styles.statusBadge}>
-                      <CheckCircle size={12} color={Colors.secondary} />
-                      <Text style={[styles.statusText, { color: Colors.secondary }]}>Trong vùng</Text>
+                      <CheckCircle size={12} color={Colors.primary} />
+                      <Text style={[styles.statusText, { color: Colors.primary }]}>Trong vùng</Text>
                     </View>
                   )}
                   {record.faceVerified && (
                     <View style={styles.statusBadge}>
-                      <CheckCircle size={12} color={Colors.secondary} />
-                      <Text style={[styles.statusText, { color: Colors.secondary }]}>Xác thực khuôn mặt ✓</Text>
+                      <CheckCircle size={12} color={Colors.primary} />
+                      <Text style={[styles.statusText, { color: Colors.primary }]}>Xác thực khuôn mặt ✓</Text>
                     </View>
                   )}
                 </View>
@@ -153,20 +161,22 @@ export default function HistoryScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.primary },
+  container: { flex: 1, backgroundColor: Colors.background },
   header: {
-    paddingHorizontal: 16,
-    paddingTop: 52,
-    paddingBottom: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingBottom: 16,
   },
-  headerTitle: { fontSize: 20, fontWeight: "800", color: Colors.text },
-  list: { paddingHorizontal: 16, paddingBottom: 32 },
+  headerTitle: { fontSize: 20, fontWeight: "800", color: "#fff" },
+  list: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 32 },
   loadingContainer: { paddingVertical: 48, alignItems: "center" },
   loadingText: { color: Colors.textMuted, marginTop: 12 },
   emptyState: { alignItems: "center", paddingVertical: 48 },
   emptyText: { color: Colors.textMuted, marginTop: 12, fontSize: 15 },
   card: {
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.card,
     borderRadius: 16,
     padding: 16,
     marginBottom: 12,
@@ -188,42 +198,14 @@ const styles = StyleSheet.create({
     borderRadius: 20,
   },
   typeText: { fontSize: 13, fontWeight: "800" },
-  timeText: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: Colors.text,
-    marginBottom: 8,
-  },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 6,
-  },
+  timeText: { fontSize: 15, fontWeight: "700", color: Colors.text, marginBottom: 8 },
+  row: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 6 },
   rowText: { fontSize: 13, color: Colors.textMuted, flexShrink: 1 },
-  statusRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 10,
-    marginTop: 6,
-  },
-  statusBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
+  statusRow: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 6 },
+  statusBadge: { flexDirection: "row", alignItems: "center", gap: 6 },
   statusText: { fontSize: 12, fontWeight: "700" },
   photoSection: { marginTop: 12 },
-  photoHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 8,
-  },
+  photoHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 },
   photoLabel: { fontSize: 12, color: Colors.textMuted, fontWeight: "600" },
-  photo: {
-    width: "100%",
-    height: 240,
-    borderRadius: 12,
-  },
+  photo: { width: "100%", height: 240, borderRadius: 12 },
 });
